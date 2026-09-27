@@ -1,0 +1,12 @@
+/build/
+/data/
+*.token
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+backup_codes.txt
+/.agents/
+/.codex/
+__pycache__/
