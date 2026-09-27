@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <time.h>
 
 #define HEADER_MAX 8192
 #define BODY_MAX (16 * 1024 * 1024)
@@ -46,6 +47,24 @@ static bool valid_id(const char *s) {
     for (size_t i = 0; i < 32; i++)
         if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
     return true;
+}
+/* Header values are restricted to JSON-safe ASCII. Clients percent-encode titles. */
+struct envelope { char from[255], to[255], subject[1024], reply[33], filename[768]; bool present[5]; };
+static bool address(const char *s) {
+    const char *at = strchr(s, '@');
+    if (!at || at == s || !at[1] || strchr(at + 1, '@')) return false;
+    for (const char *p = s; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+              *p == '@' || *p == '.' || *p == '_' || *p == '-' || *p == '+')) return false;
+    return true;
+}
+static bool envelope_header(struct envelope *e, int i, const char *value) {
+    char *dest[] = {e->from, e->to, e->subject, e->reply, e->filename};
+    size_t sizes[] = {sizeof e->from, sizeof e->to, sizeof e->subject, sizeof e->reply, sizeof e->filename};
+    if (e->present[i] || strlen(value) >= sizes[i]) return false;
+    for (const char *p = value; *p; p++)
+        if (*p < 32 || *p > 126 || *p == '"' || *p == '\\') return false;
+    e->present[i] = true; strcpy(dest[i], value); return true;
 }
 static bool authorized(const char *s) {
     size_t n = strlen(token);
@@ -121,13 +140,26 @@ static void list_messages(int client) {
     else error_response(client, 507, "Message listing limit reached\n");
     free(json);
 }
-static void route(int c, const char *method, const char *path, const char *body, size_t n) {
+static void route(int c, const char *method, const char *path, const char *body, size_t n, const struct envelope *env) {
     if (!strcmp(path, "/v1/health") && !strcmp(method, "GET")) {
-        respond(c, 200, "application/json", "{\"status\":\"ok\"}", 15); return;
+        const char *health = "{\"status\":\"ok\",\"features\":[\"addressed-mail\"]}";
+        respond(c, 200, "application/json", health, strlen(health)); return;
     }
     if (!strcmp(path, "/v1/messages")) {
         if (!strcmp(method, "GET")) { list_messages(c); return; }
         if (strcmp(method, "POST")) { error_response(c, 405, "Method not allowed\n"); return; }
+        bool addressed = env->present[0] || env->present[1] || env->present[2] || env->present[3] || env->present[4];
+        if (addressed && (!address(env->from) || !address(env->to) ||
+            (env->reply[0] && !valid_id(env->reply)))) {
+            error_response(c, 400, "Valid From and To addresses and reply ID required\n"); return;
+        }
+        if (env->reply[0]) {
+            int parent = open_message(env->reply);
+            struct stat ps;
+            bool exists = parent >= 0 && fstatat(parent, "body", &ps, AT_SYMLINK_NOFOLLOW) == 0;
+            if (parent >= 0) close(parent);
+            if (!exists) { error_response(c, 404, "Reply parent not found\n"); return; }
+        }
         unsigned char random[16]; char id[33];
         int r = open("/dev/urandom", O_RDONLY);
         ssize_t got = r < 0 ? -1 : read(r, random, sizeof random);
@@ -136,7 +168,13 @@ static void route(int c, const char *method, const char *path, const char *body,
         for (size_t i = 0; i < sizeof random; i++) snprintf(id + 2*i, 3, "%02x", random[i]);
         if (mkdirat(store, id, 0700)) { error_response(c, 500, "Create failed\n"); return; }
         int m = open_message(id);
-        bool ok = m >= 0 && save(m, "body", body, n) && fsync(store) == 0;
+        char metadata[4096];
+        int metadata_n = snprintf(metadata, sizeof metadata,
+            "{\"from\":\"%s\",\"to\":\"%s\",\"subject\":\"%s\",\"reply_to\":\"%s\",\"created\":%lld,\"filename\":\"%s\"}",
+            env->from, env->to, env->subject, env->reply, (long long)time(NULL), env->filename);
+        bool ok = m >= 0 && metadata_n > 0 && (size_t)metadata_n < sizeof metadata &&
+            save(m, "metadata", metadata, (size_t)metadata_n) &&
+            save(m, "body", body, n) && fsync(store) == 0;
         if (m >= 0) close(m);
         if (!ok) { error_response(c, 500, "Store failed\n"); return; }
         char out[64]; int k = snprintf(out, sizeof out, "{\"id\":\"%s\"}", id);
@@ -148,14 +186,15 @@ static void route(int c, const char *method, const char *path, const char *body,
     if (strlen(tail) < 32) { error_response(c, 404, "Not found\n"); return; }
     char id[33]; memcpy(id, tail, 32); id[32] = 0;
     bool attachment = !strcmp(tail + 32, "/attachment");
-    if (!valid_id(id) || (tail[32] && !attachment)) { error_response(c, 404, "Not found\n"); return; }
+    bool metadata = !strcmp(tail + 32, "/metadata");
+    if (!valid_id(id) || (tail[32] && !attachment && !metadata)) { error_response(c, 404, "Not found\n"); return; }
     int m = open_message(id);
     struct stat st;
     if (m < 0 || fstatat(m, "body", &st, AT_SYMLINK_NOFOLLOW)) {
         if (m >= 0) close(m);
         error_response(c, 404, "Not found\n"); return;
     }
-    if (!strcmp(method, "GET")) fetch(c, m, attachment ? "attachment" : "body");
+    if (!strcmp(method, "GET")) fetch(c, m, attachment ? "attachment" : metadata ? "metadata" : "body");
     else if (attachment && !strcmp(method, "PUT")) {
         if (save(m, "attachment", body, n)) respond(c, 204, "application/octet-stream", "", 0);
         else error_response(c, 500, "Store failed\n");
@@ -180,6 +219,7 @@ static void handle(int c) {
     if (sscanf(header, "%15s %255s %15s %c", method, path, version, &extra) != 3 || strcmp(version, "HTTP/1.1")) {
         error_response(c, 400, "Expected HTTP/1.1\n"); return;
     }
+    struct envelope env = {0};
     bool auth = false, seen_auth = false, seen_length = false;
     size_t length = 0;
     char *line = line_end + 2;
@@ -197,6 +237,10 @@ static void handle(int c) {
         while (*value == ' ' || *value == '\t') value++;
         char *v_end = value + strlen(value);
         while (v_end > value && (v_end[-1] == ' ' || v_end[-1] == '\t')) *--v_end = 0;
+        const char *fields[] = {"X-Mailbridge-From", "X-Mailbridge-To", "X-Mailbridge-Subject", "X-Mailbridge-Reply-To", "X-Mailbridge-Filename"};
+        for (int i = 0; i < 5; i++) if (!strcasecmp(line, fields[i]) && !envelope_header(&env, i, value)) {
+            error_response(c, 400, "Invalid or duplicate message metadata\n"); return;
+        }
         if (!strcasecmp(line, "Authorization")) {
             if (seen_auth) { error_response(c, 400, "Duplicate authorization\n"); return; }
             seen_auth = true; auth = authorized(value);
@@ -225,7 +269,7 @@ static void handle(int c) {
         if (k <= 0) { free(body); error_response(c, 400, "Incomplete body\n"); return; }
         used += (size_t)k;
     }
-    route(c, method, path, body, length); free(body);
+    route(c, method, path, body, length, &env); free(body);
 }
 int main(int argc, char **argv) {
     if (argc != 3) { fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT (MAILBRIDGE_TOKEN required)\n", argv[0]); return 1; }

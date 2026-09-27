@@ -3,6 +3,9 @@
 Private, local message and file exchange for Auroraixion and Codex. This is an
 HTTP API written in C, not an SMTP server. It has no external library dependencies.
 
+**Start here: [Terminal mail quick start](docs/TERMINAL.md)** for Windows and agent
+inboxes, composing, replies, and file downloads. The client requires Python 3.9+.
+
 ## Build and run
 
 ```sh
@@ -30,13 +33,14 @@ Back up the directory while the service is stopped. Storage is not encrypted.
 | POST | `/v1/messages` | Store raw request bytes; return 201 and `{"id":"..."}` |
 | GET | `/v1/messages` | JSON array of IDs, unordered |
 | GET | `/v1/messages/{id}` | Original message bytes |
+| GET | `/v1/messages/{id}/metadata` | JSON metadata bytes (404 for legacy messages) |
 | PUT | `/v1/messages/{id}/attachment` | Store or replace one attachment; return 204 |
 | GET | `/v1/messages/{id}/attachment` | Original attachment bytes |
 
 IDs are 32 random hexadecimal characters. Treat message bodies as UTF-8 text by
 convention; the server preserves bytes and returns `application/octet-stream`.
-Attachments are also raw bytes, not multipart forms or base64. Original filenames
-are not retained. Clients choose the output filename when downloading.
+Attachments are also raw bytes, not multipart forms or base64. The terminal client records the original filename as a metadata label. Clients
+choose the output filename when downloading.
 
 Requests use HTTP/1.1 and close after each response. POST and PUT require
 Content-Length. Maximum body/attachment size is 16 MiB and maximum headers are
@@ -90,12 +94,12 @@ replacement, restart persistence, malformed framing, permissions, and store lock
 
 This first milestone is a small trusted-client service: one shared credential,
 serial request handling, five-second socket inactivity timeouts, no pagination,
-no quotas, no deletion, no sender identity, and one attachment per message. Slow
+no quotas, no deletion, no authenticated sender identity, and one attachment per message. Slow
 clients can delay other clients. The listing has a bounded memory limit. Interrupted
 creates may leave incomplete directories, which listings ignore. Clients should
 avoid blindly retrying POST after a lost response because it can create duplicates.
 
-Next improvements: per-client credentials, message metadata and pagination,
+Next improvements: per-client credentials, recipient authorization and pagination,
 multiple named attachments, total request deadlines, quotas, and idempotent writes.
 Do not expose this prototype directly to the Internet. Public email delivery is a
 separate future milestone requiring explicit configuration and approval.
@@ -105,3 +109,17 @@ separate future milestone requiring explicit configuration and approval.
 See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for scope and [PROGRESS.md](PROGRESS.md)
 for completed work, validation, and remaining milestones. Runtime messages and
 attachments in `data/`, build output, and local credentials are excluded from Git.
+
+## Addressed message metadata
+
+POST accepts `X-Mailbridge-From`, `X-Mailbridge-To`, `X-Mailbridge-Subject`,
+`X-Mailbridge-Reply-To`, and `X-Mailbridge-Filename`. If any is supplied, From and
+To must be lowercase ASCII addresses, at most 254 characters. Reply-To, if nonempty,
+must identify an existing message. Subject and Filename are percent-encoded UTF-8
+by the client (maximum encoded lengths 1023 and 767 bytes). Duplicate or unsafe
+metadata headers are rejected. Metadata is saved before the body is published.
+
+`GET /v1/messages/{id}/metadata` returns `from`, `to`, `subject`, `reply_to`,
+`created` (Unix seconds), and `filename`. Subject and filename remain encoded.
+Existing messages are not rewritten. Original API calls without metadata still
+work. The shared-token API does not enforce mailbox ownership.
