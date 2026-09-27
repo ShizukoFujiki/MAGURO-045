@@ -6,7 +6,14 @@ HTTP API written in C, not an SMTP server. It has no external library dependenci
 **Start here: [Terminal mail quick start](docs/TERMINAL.md)** for Windows and agent
 inboxes, composing, replies, and file downloads. The client requires Python 3.9+.
 
-## Build and run
+## Recommended startup
+
+On Ubuntu: `bash start-mailbridge.sh`. On Windows, place
+`clients/Start-Mailbridge.ps1` beside `clients/mailbridge.py` and run the launcher.
+See [the two-script setup](docs/TERMINAL.md#recommended-two-launch-scripts) for
+first-time pairing and migration from the old manually started server.
+
+## Manual build and run
 
 ```sh
 make

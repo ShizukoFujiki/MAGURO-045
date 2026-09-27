@@ -264,7 +264,7 @@ def main():
             json.dump(config, out, indent=2)
         print('Settings saved to ' + str(args.config))
         return
-    config = json.loads(args.config.read_text(encoding='utf-8'))
+    config = json.loads(args.config.read_text(encoding='utf-8-sig'))
     if args.command == 'connect':
         dest = config.get('ssh', '')
         if not dest or dest.startswith('-') or any(c.isspace() for c in dest):

@@ -62,3 +62,11 @@ tokens, recovery codes, or uploaded message contents to commits or issues.
 Terminal milestone: see docs/TERMINAL.md. Addresses are client-supplied routing
 labels, not access controls. Per-mailbox authorization, a recipient directory,
 background agent integration, and automated backups remain outstanding.
+
+## Repeatable startup
+
+- [x] Ubuntu launcher builds/starts the C service with a persistent private token.
+- [x] Test launcher restart reuse and duplicate startup in an isolated store.
+- [x] Windows launcher manages SSH, saves a DPAPI-encrypted token, and opens the inbox.
+- [ ] Verify the Windows launcher on a real Windows machine.
+- [ ] Automatic server startup after reboot.

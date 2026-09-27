@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
             assert legacy['from_legacy']
         # Exercise the executable client and interactive mailbox numbers.
         cfg = Path(tmp) / 'client.json'
-        cfg.write_text(json.dumps(config))
+        cfg.write_text(json.dumps(config), encoding='utf-8-sig')
         command = [sys.executable, str(ROOT / 'clients/mailbridge.py'), '--config', str(cfg)]
         cli = subprocess.run(command + ['shell'], input='inbox\nread 1\nquit\n',
                              text=True, capture_output=True,

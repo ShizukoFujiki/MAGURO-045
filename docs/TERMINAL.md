@@ -4,6 +4,61 @@ This milestone delivers messages inside the private Mailbridge service. An addre
 such as `codex@hymecymeyseh.fun` is an internal routing label; it does not send email
 to Gmail, AOL, Outlook, or DNS MX servers. No domain configuration is needed yet.
 
+## Recommended: two launch scripts
+
+On Ubuntu, as `maildev`:
+
+```sh
+cd /home/maildev/projects/mailbridge-c
+bash start-mailbridge.sh
+```
+
+Leave that terminal open. This builds and starts the service, storing one persistent
+secret in `.runtime/server.token` (0600 inside a 0700 directory). It reuses that
+secret on later starts and ignores any old MAILBRIDGE_TOKEN environment variable.
+If an older server is already running with a different token, stop it with Ctrl+C
+in its original terminal, then retry. The script never kills unknown processes or
+changes the existing data. No reboot startup/system service is installed.
+
+For first-time Windows setup, display the saved token in a second Ubuntu terminal:
+
+```sh
+cd /home/maildev/projects/mailbridge-c
+bash start-mailbridge.sh --show-token
+```
+
+Keep it private. Download `clients/Start-Mailbridge.ps1` and the current
+`clients/mailbridge.py` into the same Windows folder. In Windows PowerShell:
+
+```powershell
+cd "$HOME\Mailbridge"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-Mailbridge.ps1
+```
+
+The execution-policy override applies only to this launch process, not your saved
+system policy. Review the downloaded script before running it. Python 3.9+ and
+Windows OpenSSH are required. First launch asks for the SSH destination, mailbox,
+and token. The defaults are `maildev@192.168.1.78` and
+`auroraixion@hymecymeyseh.fun`. Existing client settings are reused.
+
+The token is stored using Windows DPAPI via SecureString/CLIXML, bound to your
+Windows user and machine. It is decrypted only for the client process environment;
+the previous environment value is restored at exit. Do not copy windows-token.xml
+to another account or machine as a recovery method. Ubuntu's token file is private
+plaintext; include it only in encrypted backups.
+
+Subsequent launches use the same command. SSH may still ask for its password.
+The tunnel shares this terminal and is closed when you quit the inbox. A preexisting
+tunnel is reused and left open. To replace a saved incorrect token, append
+`-ResetToken`; to change saved connection settings, append `-Configure`.
+`-LocalPort 8788` can avoid a local port conflict; `-ServerPort` defaults to 8787.
+
+Ubuntu launcher integration tests pass, including restart reuse and duplicate
+starts. The Windows launcher still requires testing on Windows; PowerShell is not
+available in the Linux development environment.
+
+## Manual setup (alternative)
+
 ## 1. Start or update the Linux service
 
 Run as `maildev`, in the project directory:

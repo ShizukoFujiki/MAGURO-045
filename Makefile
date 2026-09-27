@@ -7,6 +7,7 @@ build/mailbridge: src/main.c
 	$(CC) $(CFLAGS) $< -o $@
 test: build/mailbridge
 	python3 tests/integration.py
+	python3 tests/launcher.py
 clean:
 	rm -rf build
 .PHONY: all test clean

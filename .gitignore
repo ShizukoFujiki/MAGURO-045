@@ -10,3 +10,5 @@ backup_codes.txt
 /.agents/
 /.codex/
 __pycache__/
+/.runtime/
+windows-token.xml
