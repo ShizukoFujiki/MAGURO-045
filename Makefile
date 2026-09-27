@@ -1,0 +1,12 @@
+CC ?= cc
+CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
+
+all: build/mailbridge
+build/mailbridge: src/main.c
+	mkdir -p build
+	$(CC) $(CFLAGS) $< -o $@
+test: build/mailbridge
+	python3 tests/integration.py
+clean:
+	rm -rf build
+.PHONY: all test clean

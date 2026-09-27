@@ -1,0 +1,107 @@
+# Mailbridge C
+
+Private, local message and file exchange for Auroraixion and Codex. This is an
+HTTP API written in C, not an SMTP server. It has no external library dependencies.
+
+## Build and run
+
+```sh
+make
+export MAILBRIDGE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+./build/mailbridge /home/maildev/projects/mailbridge-c/data 8787
+```
+
+Save the generated token securely if clients need to reuse it. Restarting with a
+new token revokes the previous token without changing stored messages. Do not
+commit tokens. The service requires a 32–256 character non-whitespace ASCII token.
+It binds only to `127.0.0.1`; all routes require `Authorization: Bearer TOKEN`.
+Stop with Ctrl-C or SIGTERM. No system service is installed automatically.
+
+The data directory must belong to the running user and have mode 0700. Newly
+created files have mode 0600. Keep it under `/home/maildev`; run as `maildev`.
+One process owns the store at a time. File replacement uses fsync and rename.
+Back up the directory while the service is stopped. Storage is not encrypted.
+
+## Version 1 API
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/v1/health` | JSON status |
+| POST | `/v1/messages` | Store raw request bytes; return 201 and `{"id":"..."}` |
+| GET | `/v1/messages` | JSON array of IDs, unordered |
+| GET | `/v1/messages/{id}` | Original message bytes |
+| PUT | `/v1/messages/{id}/attachment` | Store or replace one attachment; return 204 |
+| GET | `/v1/messages/{id}/attachment` | Original attachment bytes |
+
+IDs are 32 random hexadecimal characters. Treat message bodies as UTF-8 text by
+convention; the server preserves bytes and returns `application/octet-stream`.
+Attachments are also raw bytes, not multipart forms or base64. Original filenames
+are not retained. Clients choose the output filename when downloading.
+
+Requests use HTTP/1.1 and close after each response. POST and PUT require
+Content-Length. Maximum body/attachment size is 16 MiB and maximum headers are
+8 KiB. Chunked transfer and Expect headers are unsupported. When using curl for
+large files, disable its automatic Expect header with `-H 'Expect:'`.
+
+```sh
+# In a shell with MAILBRIDGE_TOKEN set to the running server's token:
+curl --fail -H "Authorization: Bearer $MAILBRIDGE_TOKEN" \
+  --data-binary 'Hello from Auroraixion' http://127.0.0.1:8787/v1/messages
+
+# Set MESSAGE_ID to the returned ID:
+curl --fail -X PUT -H "Authorization: Bearer $MAILBRIDGE_TOKEN" \
+  -H 'Expect:' --data-binary @example.zip \
+  "http://127.0.0.1:8787/v1/messages/$MESSAGE_ID/attachment"
+
+curl --fail -H "Authorization: Bearer $MAILBRIDGE_TOKEN" \
+  "http://127.0.0.1:8787/v1/messages/$MESSAGE_ID/attachment" -o downloaded.zip
+```
+
+## Windows access through SSH
+
+Use an existing authorized SSH connection. In one Windows terminal, keep this
+forward open (replace SERVER with the host you already use):
+
+```powershell
+ssh -N -L 8787:127.0.0.1:8787 maildev@SERVER
+```
+
+In another PowerShell terminal, set `$env:MAILBRIDGE_TOKEN` securely to the same
+token used by the server, then:
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:MAILBRIDGE_TOKEN" }
+$message = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8787/v1/messages `
+  -Headers $headers -ContentType 'text/plain; charset=utf-8' -Body 'File from Windows'
+$uri = "http://127.0.0.1:8787/v1/messages/$($message.id)/attachment"
+Invoke-WebRequest -Method Put -Uri $uri -Headers $headers `
+  -ContentType 'application/octet-stream' -InFile .\example.zip
+Invoke-WebRequest -Uri $uri -Headers $headers -OutFile .\downloaded.zip
+```
+
+The PowerShell examples have not been verified on Windows. The tunnel requires
+existing SSH access; this project does not change SSH, firewall, or mail settings.
+
+## Verification and current limits
+
+`make test` runs real localhost integration tests with an isolated temporary store
+under `build/`. Tests cover authentication, exact byte retrieval, attachment
+replacement, restart persistence, malformed framing, permissions, and store locking.
+
+This first milestone is a small trusted-client service: one shared credential,
+serial request handling, five-second socket inactivity timeouts, no pagination,
+no quotas, no deletion, no sender identity, and one attachment per message. Slow
+clients can delay other clients. The listing has a bounded memory limit. Interrupted
+creates may leave incomplete directories, which listings ignore. Clients should
+avoid blindly retrying POST after a lost response because it can create duplicates.
+
+Next improvements: per-client credentials, message metadata and pagination,
+multiple named attachments, total request deadlines, quotas, and idempotent writes.
+Do not expose this prototype directly to the Internet. Public email delivery is a
+separate future milestone requiring explicit configuration and approval.
+
+## Project tracking
+
+See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for scope and [PROGRESS.md](PROGRESS.md)
+for completed work, validation, and remaining milestones. Runtime messages and
+attachments in `data/`, build output, and local credentials are excluded from Git.

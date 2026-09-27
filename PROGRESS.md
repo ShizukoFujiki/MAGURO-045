@@ -1,0 +1,59 @@
+# Project progress
+
+Updated: 2026-09-26
+
+## Objective
+
+Private, self-hosted message and file exchange between Auroraixion and Codex,
+without a copy/paste handoff. The core service is C and remains separate from
+MediaSpace. See PROJECT_BRIEF.md for the original scope and boundaries.
+
+## Completed: local transfer prototype
+
+- [x] C HTTP service with no external library dependencies.
+- [x] Localhost-only listener and bearer-token authentication.
+- [x] Versioned endpoints for creating, listing, and retrieving messages.
+- [x] Upload, replace, and download one binary attachment per message.
+- [x] Persistent private file storage, atomic replacement, and exclusive store lock.
+- [x] Integration tests for authentication, byte preservation, restart persistence,
+      malformed requests, storage permissions, and locking.
+- [x] Build, API, startup, and SSH tunnel instructions.
+- [x] User verified health and a successful Windows attachment upload over SSH.
+
+Validation: `make test` passed during implementation. Windows transfer was
+confirmed by the user's successful health response and HTTP 204 upload response;
+the uploaded file contents have not been inspected.
+
+## Current work: GitHub tracking
+
+- [x] Preserve the project brief and implementation status in repository files.
+- [x] Exclude runtime data, build output, tokens, and local configuration.
+- [x] Initialize Git.
+- [x] Commit the prototype.
+- [x] Publish source and documentation to the private ShizukoFujiki/MAGURO-045 repository.
+- [ ] Add automated test execution on pushes and pull requests.
+
+## Next milestone: complete the two-way exchange
+
+- [ ] Define sender/recipient metadata and reply relationships.
+- [ ] Add an inbox workflow that discovers incoming messages without manually
+      passing message IDs through chat.
+- [ ] Let Codex leave replies and files that the Windows client can retrieve.
+- [ ] Provide simple client commands or an interface for sending and receiving.
+- [ ] Verify a complete Windows-to-Codex-to-Windows message and file round trip.
+
+Automatic agent wake-ups/background checking are not implemented. The service
+currently stores and retrieves data; it does not itself trigger Codex work.
+
+## Later improvements
+
+- Per-client credentials, multiple named attachments, pagination, quotas,
+  total request deadlines, and idempotent writes.
+- Public Internet email delivery remains a separately approved future task.
+
+## Tracking convention
+
+Record completed behavior and validation in commits. Update this file when a
+milestone changes. Once connected to GitHub, track concrete remaining work in
+issues and link those issues from the relevant pull requests. Never attach real
+tokens, recovery codes, or uploaded message contents to commits or issues.

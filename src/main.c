@@ -1,0 +1,267 @@
+#define _POSIX_C_SOURCE 200809L
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#define HEADER_MAX 8192
+#define BODY_MAX (16 * 1024 * 1024)
+static int store;
+static const char *token;
+static volatile sig_atomic_t stopping;
+static void stop(int sig) { (void)sig; stopping = 1; }
+static bool write_all(int fd, const void *data, size_t n) {
+    const char *p = data;
+    while (n) {
+        ssize_t k = write(fd, p, n);
+        if (k < 0 && errno == EINTR && !stopping) continue;
+        if (k <= 0) return false;
+        p += k; n -= (size_t)k;
+    }
+    return true;
+}
+static void respond(int fd, int code, const char *type, const void *body, size_t n) {
+    char h[512];
+    int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n", code,
+        code < 300 ? "OK" : "Error", type, n);
+    if (write_all(fd, h, (size_t)k)) (void)write_all(fd, body, n);
+}
+static void error_response(int fd, int code, const char *msg) {
+    respond(fd, code, "text/plain; charset=utf-8", msg, strlen(msg));
+}
+static bool valid_id(const char *s) {
+    if (strlen(s) != 32) return false;
+    for (size_t i = 0; i < 32; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+    return true;
+}
+static bool authorized(const char *s) {
+    size_t n = strlen(token);
+    if (strlen(s) != n + 7 || strncmp(s, "Bearer ", 7)) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (unsigned char)(s[i + 7] ^ token[i]);
+    return diff == 0;
+}
+static int open_message(const char *id) {
+    return openat(store, id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+/* Write then rename: readers see a complete old or new file. */
+static bool save(int dir, const char *name, const void *body, size_t n) {
+    int f = openat(dir, ".pending", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (f < 0) return false;
+    bool ok = write_all(f, body, n) && fsync(f) == 0;
+    if (close(f)) ok = false;
+    if (ok) ok = renameat(dir, ".pending", dir, name) == 0 && fsync(dir) == 0;
+    if (!ok) unlinkat(dir, ".pending", 0);
+    return ok;
+}
+static void fetch(int client, int dir, const char *name) {
+    int f = openat(dir, name, O_RDONLY | O_NOFOLLOW);
+    if (f < 0) { error_response(client, 404, "Not found\n"); return; }
+    struct stat st;
+    if (fstat(f, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > BODY_MAX) {
+        close(f); error_response(client, 500, "Invalid stored file\n"); return;
+    }
+    size_t n = (size_t)st.st_size, used = 0;
+    char *data = malloc(n + 1);
+    if (!data) { close(f); error_response(client, 500, "Out of memory\n"); return; }
+    while (used < n) {
+        ssize_t k = read(f, data + used, n - used);
+        if (k <= 0) break;
+        used += (size_t)k;
+    }
+    close(f);
+    if (used != n) error_response(client, 500, "Read failed\n");
+    else respond(client, 200, "application/octet-stream", data, n);
+    free(data);
+}
+static void list_messages(int client) {
+    int d = openat(store, ".", O_RDONLY | O_DIRECTORY);
+    DIR *dir = d < 0 ? NULL : fdopendir(d);
+    if (!dir) { if (d >= 0) close(d); error_response(client, 500, "Read failed\n"); return; }
+    size_t cap = 4096, n = 1;
+    char *json = malloc(cap);
+    if (!json) { closedir(dir); error_response(client, 500, "Out of memory\n"); return; }
+    json[0] = '[';
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(dir))) {
+        if (!valid_id(e->d_name)) continue;
+        int m = open_message(e->d_name);
+        if (m < 0) continue;
+        struct stat st;
+        bool exists = fstatat(m, "body", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode);
+        close(m);
+        if (!exists) continue;
+        if (n + 40 > cap) {
+            if (cap >= BODY_MAX) { ok = false; break; }
+            cap *= 2;
+            char *p = realloc(json, cap);
+            if (!p) { ok = false; break; }
+            json = p;
+        }
+        if (n > 1) json[n++] = ',';
+        json[n++] = '"'; memcpy(json + n, e->d_name, 32); n += 32; json[n++] = '"';
+    }
+    closedir(dir);
+    json[n++] = ']';
+    if (ok) respond(client, 200, "application/json", json, n);
+    else error_response(client, 507, "Message listing limit reached\n");
+    free(json);
+}
+static void route(int c, const char *method, const char *path, const char *body, size_t n) {
+    if (!strcmp(path, "/v1/health") && !strcmp(method, "GET")) {
+        respond(c, 200, "application/json", "{\"status\":\"ok\"}", 15); return;
+    }
+    if (!strcmp(path, "/v1/messages")) {
+        if (!strcmp(method, "GET")) { list_messages(c); return; }
+        if (strcmp(method, "POST")) { error_response(c, 405, "Method not allowed\n"); return; }
+        unsigned char random[16]; char id[33];
+        int r = open("/dev/urandom", O_RDONLY);
+        ssize_t got = r < 0 ? -1 : read(r, random, sizeof random);
+        if (r >= 0) close(r);
+        if (got != sizeof random) { error_response(c, 500, "Random source failed\n"); return; }
+        for (size_t i = 0; i < sizeof random; i++) snprintf(id + 2*i, 3, "%02x", random[i]);
+        if (mkdirat(store, id, 0700)) { error_response(c, 500, "Create failed\n"); return; }
+        int m = open_message(id);
+        bool ok = m >= 0 && save(m, "body", body, n) && fsync(store) == 0;
+        if (m >= 0) close(m);
+        if (!ok) { error_response(c, 500, "Store failed\n"); return; }
+        char out[64]; int k = snprintf(out, sizeof out, "{\"id\":\"%s\"}", id);
+        respond(c, 201, "application/json", out, (size_t)k); return;
+    }
+    const char *prefix = "/v1/messages/";
+    if (strncmp(path, prefix, strlen(prefix))) { error_response(c, 404, "Not found\n"); return; }
+    const char *tail = path + strlen(prefix);
+    if (strlen(tail) < 32) { error_response(c, 404, "Not found\n"); return; }
+    char id[33]; memcpy(id, tail, 32); id[32] = 0;
+    bool attachment = !strcmp(tail + 32, "/attachment");
+    if (!valid_id(id) || (tail[32] && !attachment)) { error_response(c, 404, "Not found\n"); return; }
+    int m = open_message(id);
+    struct stat st;
+    if (m < 0 || fstatat(m, "body", &st, AT_SYMLINK_NOFOLLOW)) {
+        if (m >= 0) close(m);
+        error_response(c, 404, "Not found\n"); return;
+    }
+    if (!strcmp(method, "GET")) fetch(c, m, attachment ? "attachment" : "body");
+    else if (attachment && !strcmp(method, "PUT")) {
+        if (save(m, "attachment", body, n)) respond(c, 204, "application/octet-stream", "", 0);
+        else error_response(c, 500, "Store failed\n");
+    } else error_response(c, 405, "Method not allowed\n");
+    close(m);
+}
+static void handle(int c) {
+    char header[HEADER_MAX + 1]; size_t used = 0;
+    while (used < HEADER_MAX) {
+        ssize_t k = read(c, header + used, 1);
+        if (k != 1) return;
+        if (!header[used]) { error_response(c, 400, "Invalid header\n"); return; }
+        used++;
+        if (used >= 4 && !memcmp(header + used - 4, "\r\n\r\n", 4)) break;
+    }
+    if (used == HEADER_MAX) { error_response(c, 431, "Header too large\n"); return; }
+    header[used] = 0;
+    char *line_end = strstr(header, "\r\n");
+    if (!line_end) { error_response(c, 400, "Invalid request\n"); return; }
+    *line_end = 0;
+    char method[16], path[256], version[16], extra;
+    if (sscanf(header, "%15s %255s %15s %c", method, path, version, &extra) != 3 || strcmp(version, "HTTP/1.1")) {
+        error_response(c, 400, "Expected HTTP/1.1\n"); return;
+    }
+    bool auth = false, seen_auth = false, seen_length = false;
+    size_t length = 0;
+    char *line = line_end + 2;
+    while (*line && strncmp(line, "\r\n", 2)) {
+        char *end = strstr(line, "\r\n");
+        if (!end) { error_response(c, 400, "Invalid header\n"); return; }
+        *end = 0;
+        char *colon = strchr(line, ':');
+        if (!colon || colon == line) { error_response(c, 400, "Invalid header\n"); return; }
+        *colon = 0;
+        for (char *p = line; *p; p++) if (!isalnum((unsigned char)*p) && *p != '-') {
+            error_response(c, 400, "Invalid header name\n"); return;
+        }
+        char *value = colon + 1;
+        while (*value == ' ' || *value == '\t') value++;
+        char *v_end = value + strlen(value);
+        while (v_end > value && (v_end[-1] == ' ' || v_end[-1] == '\t')) *--v_end = 0;
+        if (!strcasecmp(line, "Authorization")) {
+            if (seen_auth) { error_response(c, 400, "Duplicate authorization\n"); return; }
+            seen_auth = true; auth = authorized(value);
+        } else if (!strcasecmp(line, "Content-Length")) {
+            if (seen_length || !*value) { error_response(c, 400, "Invalid length\n"); return; }
+            seen_length = true;
+            for (char *p = value; *p; p++) {
+                if (*p < '0' || *p > '9') { error_response(c, 400, "Invalid length\n"); return; }
+                length = length * 10 + (size_t)(*p - '0');
+                if (length > BODY_MAX) { error_response(c, 413, "Body too large\n"); return; }
+            }
+        } else if (!strcasecmp(line, "Transfer-Encoding") || !strcasecmp(line, "Expect")) {
+            error_response(c, 400, "Transfer-Encoding and Expect unsupported\n"); return;
+        }
+        line = end + 2;
+    }
+    if (!auth) { error_response(c, 401, "Unauthorized\n"); return; }
+    if ((!strcmp(method, "POST") || !strcmp(method, "PUT")) && !seen_length) {
+        error_response(c, 411, "Content-Length required\n"); return;
+    }
+    char *body = malloc(length + 1);
+    if (!body) { error_response(c, 500, "Out of memory\n"); return; }
+    used = 0;
+    while (used < length) {
+        ssize_t k = read(c, body + used, length - used);
+        if (k <= 0) { free(body); error_response(c, 400, "Incomplete body\n"); return; }
+        used += (size_t)k;
+    }
+    route(c, method, path, body, length); free(body);
+}
+int main(int argc, char **argv) {
+    if (argc != 3) { fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT (MAILBRIDGE_TOKEN required)\n", argv[0]); return 1; }
+    token = getenv("MAILBRIDGE_TOKEN");
+    if (!token || strlen(token) < 32 || strlen(token) > 256) { fprintf(stderr, "Set MAILBRIDGE_TOKEN to 32-256 non-whitespace ASCII characters\n"); return 1; }
+    for (const char *p = token; *p; p++) if (*p < 33 || *p > 126) return 1;
+    char *end; long port = strtol(argv[2], &end, 10);
+    if (!*argv[2] || *end || port < 1024 || port > 65535) { fprintf(stderr, "Port must be 1024-65535\n"); return 1; }
+    umask(0077);
+    if (mkdir(argv[1], 0700) && errno != EEXIST) { perror("mkdir"); return 1; }
+    store = open(argv[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (store < 0 || fstat(store, &st) || st.st_uid != getuid() || (st.st_mode & 0077)) {
+        fprintf(stderr, "Data directory must be owned by this user with mode 0700\n"); return 1;
+    }
+    int lock = openat(store, ".lock", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    struct flock exclusive = {0}; exclusive.l_type = F_WRLCK; exclusive.l_whence = SEEK_SET;
+    if (lock < 0 || fcntl(lock, F_SETLK, &exclusive)) {
+        fprintf(stderr, "Data directory is locked or unavailable\n"); return 1;
+    }
+    struct sigaction sa = {0}; sa.sa_handler = stop; sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); signal(SIGPIPE, SIG_IGN);
+    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    if (s < 0) { perror("socket"); return 1; }
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr = {0}; addr.sin_family = AF_INET; addr.sin_port = htons((unsigned short)port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 16)) { perror("listen"); return 1; }
+    fprintf(stderr, "Mailbridge listening on 127.0.0.1:%ld\n", port);
+    while (!stopping) {
+        int c = accept(s, NULL, NULL);
+        if (c < 0) { if (errno == EINTR) continue; perror("accept"); break; }
+        struct timeval timeout = {5, 0};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+        handle(c); close(c);
+    }
+    close(s); close(store); return 0;
+}
