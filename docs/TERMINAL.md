@@ -1,0 +1,153 @@
+# Terminal mail quick start
+
+This milestone delivers messages inside the private Mailbridge service. An address
+such as `codex@hymecymeyseh.fun` is an internal routing label; it does not send email
+to Gmail, AOL, Outlook, or DNS MX servers. No domain configuration is needed yet.
+
+## 1. Start or update the Linux service
+
+Run as `maildev`, in the project directory:
+
+```sh
+make
+```
+
+If the old server is running, stop it with Ctrl-C in its original terminal. Then
+restart it **in that same terminal**, preserving its existing token:
+
+```sh
+./build/mailbridge /home/maildev/projects/mailbridge-c/data 8787
+```
+
+If MAILBRIDGE_TOKEN is no longer set, create a new one and keep it privately:
+
+```sh
+export MAILBRIDGE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+printf '%s\n' "$MAILBRIDGE_TOKEN"
+./build/mailbridge /home/maildev/projects/mailbridge-c/data 8787
+```
+
+A new token replaces the old token for clients; existing messages remain stored.
+Never put the token in GitHub or chat. Health now advertises `addressed-mail`.
+The terminal client refuses to send addressed messages to an older server.
+
+## 2. Put the client on Windows
+
+Download `clients/mailbridge.py` and `clients/mailbridge.ps1` from the private
+repository into the same folder, for example `C:\Users\Josh Lau\Mailbridge`.
+Python 3.9 or newer and the Windows OpenSSH client are required. In PowerShell:
+
+```powershell
+cd "$HOME\Mailbridge"
+py -3 .\mailbridge.py init --address auroraixion@hymecymeyseh.fun --ssh mediaspacedev@192.168.1.78
+```
+
+This saves the address, localhost URL, and SSH destination to
+`$HOME\.mailbridge\config.json`. It does **not** save the token. `init` refuses to
+overwrite an existing config; edit that file to change settings. If port 8787 is
+already occupied, configure `--url http://127.0.0.1:8788` on first initialization.
+The SSH command forwards the chosen local port to server port 8787.
+
+## 3. Connect and open the terminal inbox
+
+If the existing SSH tunnel is still running, keep using it. Otherwise, in one
+PowerShell window:
+
+```powershell
+py -3 .\mailbridge.py connect
+```
+
+Enter your normal SSH password if requested. Keep that window open. In another
+PowerShell window, in the same client folder:
+
+```powershell
+py -3 .\mailbridge.py shell
+```
+
+Enter the server's Mailbridge token at the hidden prompt. If MAILBRIDGE_TOKEN is
+already set in this PowerShell session, the client uses it automatically. The
+interactive session keeps the token in memory so you only enter it once.
+
+You can also use `.\mailbridge.ps1 shell` when your PowerShell script policy allows
+it. The Python command above works without changing PowerShell execution policy.
+
+## 4. Send, read, reply, and download
+
+At the `mailbridge>` prompt:
+
+```text
+inbox
+compose
+```
+
+`compose` prompts for:
+
+```text
+To: codex@hymecymeyseh.fun
+Subject: Please summarize this document
+Message (a single dot on its own line finishes):
+Please read the attachment and send a short summary back to me.
+.
+Attachment path (Enter for none): C:\Users\Josh Lau\Downloads\example.txt
+```
+
+After an agent or another user sends a reply:
+
+```text
+inbox
+read 1
+reply 1
+download 1 "C:\Users\Josh Lau\Downloads\summary.txt"
+sent
+quit
+```
+
+Numbers refer to the **last listing in this interactive session**, including sent
+or all listings. Full IDs also work. Downloads refuse to overwrite existing files.
+`all` shows every message, including older messages without addresses. Subjects and
+message bodies are displayed as text; terminal control characters are neutralized.
+One attachment per message is supported. A send creates the message and then uploads
+its attachment; if the upload fails, the error includes the ID and an `attach`
+command to retry. Do not resend the entire message blindly. The filename displayed
+in the inbox is the original label; replacing the attachment does not change it.
+
+## 5. Agent/server client
+
+In another Linux terminal, configure a separate client identity:
+
+```sh
+python3 clients/mailbridge.py init --address codex@hymecymeyseh.fun
+python3 clients/mailbridge.py shell
+```
+
+Enter the same shared token privately, or supply it via MAILBRIDGE_TOKEN. The agent
+can use noninteractive commands with that environment variable already configured:
+
+```sh
+python3 clients/mailbridge.py inbox
+python3 clients/mailbridge.py read MESSAGE_ID
+python3 clients/mailbridge.py reply MESSAGE_ID --body 'Here is the summary.' --file summary.txt
+python3 clients/mailbridge.py send auroraixion@hymecymeyseh.fun --subject 'Daily summary' --body 'Attached.' --file summary.txt
+```
+
+These commands provide a way for an agent to check mail during authorized work.
+They do not wake up Codex, run instructions automatically, or treat incoming mail
+as authorization to execute commands. No polling daemon is installed.
+
+## Trust and current limits
+
+All clients currently share one credential. From addresses are client-supplied,
+and inbox filtering happens in the client. **This is not a multi-user security
+boundary:** a token holder can read all messages and claim any sender address.
+Only give the token to trusted participants. Per-mailbox credentials and enforced
+recipient permissions are required before onboarding independent/untrusted users.
+There is no recipient directory yet; typos create messages that won't appear in
+the intended inbox. No public email, read/unread state, notifications, delivery
+receipts, automatic backups, or automatic server startup are implemented.
+
+## Verification
+
+`make test` exercises the actual C server and Python client for a two-way addressed
+exchange, Unicode text, binary attachments, replies, inbox/sent filtering, legacy
+messages, download overwrite protection, CLI interaction, and restart persistence.
+The PowerShell wrapper and real Windows SSH flow still require Windows verification.

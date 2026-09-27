@@ -35,12 +35,13 @@ the uploaded file contents have not been inspected.
 
 ## Next milestone: complete the two-way exchange
 
-- [ ] Define sender/recipient metadata and reply relationships.
-- [ ] Add an inbox workflow that discovers incoming messages without manually
+- [x] Define sender/recipient metadata and reply relationships.
+- [x] Add an inbox workflow that discovers incoming messages without manually
       passing message IDs through chat.
-- [ ] Let Codex leave replies and files that the Windows client can retrieve.
-- [ ] Provide simple client commands or an interface for sending and receiving.
-- [ ] Verify a complete Windows-to-Codex-to-Windows message and file round trip.
+- [x] Let Codex leave replies and files that the Windows client can retrieve.
+- [x] Provide simple client commands or an interface for sending and receiving.
+- [x] Verify a two-client message/file round trip using the C server and Python client on Linux.
+- [ ] Verify the new terminal client and full round trip on Windows.
 
 Automatic agent wake-ups/background checking are not implemented. The service
 currently stores and retrieves data; it does not itself trigger Codex work.
@@ -57,3 +58,7 @@ Record completed behavior and validation in commits. Update this file when a
 milestone changes. Once connected to GitHub, track concrete remaining work in
 issues and link those issues from the relevant pull requests. Never attach real
 tokens, recovery codes, or uploaded message contents to commits or issues.
+
+Terminal milestone: see docs/TERMINAL.md. Addresses are client-supplied routing
+labels, not access controls. Per-mailbox authorization, a recipient directory,
+background agent integration, and automated backups remain outstanding.
