@@ -111,3 +111,10 @@ interface; Postfix is not installed or configured by the application. A queued
 status confirms only local MTA acceptance. No
 DNS records or system mail configuration have been changed. Incoming external mail
 remains out of scope for this milestone.
+
+Host assessment on 2026-09-28: outbound TCP/25 to Gmail timed out; the public IPv4
+uses a dynamic Optimum PTR. The domain is on Cloudflare nameservers and public DNS
+returned no root MX/SPF TXT or `_dmarc` TXT answer. Direct Internet delivery is not
+appropriate for this host; use an authenticated SMTP relay upstream of Postfix.
+`scripts/configure-postfix-relay.sh` is prepared but has not been run. Relay provider
+and sender identity are still to be selected.
