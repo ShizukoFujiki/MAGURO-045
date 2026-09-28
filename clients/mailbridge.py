@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private Mailbridge terminal client. Python 3.9+, standard library only."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import getpass
 import json
@@ -106,11 +107,38 @@ class Client:
             print('Attachment: ' + safe(urllib.parse.unquote(meta['filename'])))
         print('\n' + safe(self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')))
 
-    def send(self, to, subject, body, filename=None, reply=''):
+    def deliver(self, mid, to, subject, filename=''):
+        chunks = []
+        current = ''
+        size = 0
+        for char in subject:
+            width = len(char.encode('utf-8'))
+            if current and size + width > 42:
+                chunks.append(current)
+                current, size = '', 0
+            current += char
+            size += width
+        if current:
+            chunks.append(current)
+        words = ['=?UTF-8?B?' + base64.b64encode(chunk.encode('utf-8')).decode('ascii') + '?='
+                 for chunk in chunks]
+        encoded_subject = ' '.join(words)
+        headers = {'X-Mailbridge-From': self.address, 'X-Mailbridge-To': valid_address(to),
+                   'X-Mailbridge-Subject': '=?UTF-8?B?' + encoded_subject + '?='}
+        if filename:
+            headers['X-Mailbridge-Filename'] = filename
+        self.request('POST', f'messages/{mid}/deliver', b'', headers)
+        print('Accepted by the local Postfix queue. This does not confirm delivery to the recipient.')
+
+    def send(self, to, subject, body, filename=None, reply='', internet=False):
         health = json.loads(self.request('GET', 'health'))
         if 'addressed-mail' not in health.get('features', []):
             raise RuntimeError('The running server is outdated. Restart it with the rebuilt C binary before sending.')
+        if internet and 'postfix-outbound' not in health.get('features', []):
+            raise RuntimeError('The running server lacks Postfix outbound support. Restart it with the updated C service.')
         to = valid_address(to)
+        if internet and len(subject.encode('utf-8')) > 330:
+            raise ValueError('Internet subject must be at most 330 UTF-8 bytes')
         content = body.encode('utf-8')
         if len(content) > LIMIT:
             raise ValueError('Message exceeds 16 MiB')
@@ -136,10 +164,12 @@ class Client:
             except RuntimeError as exc:
                 raise RuntimeError(f'Message {mid} was saved, but attachment upload failed. '
                                    f'Retry with: attach {mid} "{filename}". {exc}') from None
-        print(f'Delivered to private Mailbridge mailbox {to}\nID: {mid}')
+        print(f'Saved in private Mailbridge store for {to}\nID: {mid}')
+        if internet:
+            self.deliver(mid, to, subject, name if attachment is not None else '')
         return mid
 
-    def reply(self, ref, body, filename=None):
+    def reply(self, ref, body, filename=None, internet=False):
         mid = self.resolve(ref)
         meta = self.metadata(mid)
         subject = urllib.parse.unquote(meta['subject'])
@@ -147,7 +177,7 @@ class Client:
         if self.address not in (meta['from'], meta['to']):
             raise ValueError('This message is not addressed to or from your configured mailbox')
         to = meta['to'] if meta['from'] == self.address else meta['from']
-        return self.send(to, subject, body, filename, mid)
+        return self.send(to, subject, body, filename, mid, internet)
 
     def download(self, ref, output):
         mid = self.resolve(ref)
@@ -181,11 +211,14 @@ def parser():
     send = sub.add_parser('send')
     send.add_argument('to'); send.add_argument('--subject', required=True)
     send.add_argument('--body', required=True); send.add_argument('--file')
+    send.add_argument('--internet', action='store_true', help='also submit through the server Postfix queue')
     read = sub.add_parser('read'); read.add_argument('message')
     reply = sub.add_parser('reply'); reply.add_argument('message')
     reply.add_argument('--body', required=True); reply.add_argument('--file')
+    reply.add_argument('--internet', action='store_true', help='also submit through the server Postfix queue')
     download = sub.add_parser('download'); download.add_argument('message'); download.add_argument('output')
     attach = sub.add_parser('attach'); attach.add_argument('message'); attach.add_argument('file')
+    delivery = sub.add_parser('delivery-status'); delivery.add_argument('message')
     return p
 
 
@@ -195,12 +228,14 @@ def execute(client, args):
         client.listing(cmd)
     elif cmd == 'health':
         print(client.request('GET', 'health').decode())
+    elif cmd == 'delivery-status':
+        print(client.request('GET', f'messages/{client.resolve(args.message)}/delivery-status').decode())
     elif cmd == 'read':
         client.read(args.message)
     elif cmd == 'send':
-        client.send(args.to, args.subject, args.body, args.file)
+        client.send(args.to, args.subject, args.body, args.file, internet=args.internet)
     elif cmd == 'reply':
-        client.reply(args.message, args.body, args.file)
+        client.reply(args.message, args.body, args.file, internet=args.internet)
     elif cmd == 'download':
         client.download(args.message, args.output)
     elif cmd == 'attach':
