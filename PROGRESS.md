@@ -85,21 +85,28 @@ background agent integration, and automated backups remain outstanding.
 The completed Windows round trip validates transport and client behavior only. Current
 mailbox labels do not provide security boundaries; the shared token can read all mail.
 
-## Next delivery milestone: send to Internet email addresses
+## Current delivery milestone: submit email to Postfix
 
 User requirement: send messages from Mailbridge to arbitrary external email
-addresses, including Gmail, AOL, and Outlook. First scope is outbound only; the
-private C service remains the source of messages and attachments.
+addresses, including Gmail, AOL, and Outlook. Outbound only; the private C service
+remains the message store.
 
-- [ ] Add an authenticated SMTP gateway adapter in the C service.
+- [x] Add an authenticated API route that submits stored mail using the local
+      Postfix-compatible `/usr/sbin/sendmail` interface.
+- [x] Make Internet submission opt-in from Python CLI (`--internet`); keep private
+      Mailbridge storage as the default behavior.
+- [x] Record one-shot delivery state and expose its status to prevent blind retries.
+- [x] Add MIME text and base64 attachment construction for outbound messages.
+- [ ] Verify text/attachment delivery against a configured Postfix test queue.
+- [ ] Install/configure Postfix after reviewing actual server network capability.
 - [ ] Configure a verified sender identity on hymecymeyseh.fun.
 - [ ] Publish provider-required SPF/DKIM records and a DMARC policy after review.
-- [ ] Move the sending provider account out of sandbox so recipients need not be
-      individually verified.
+- [ ] Decide direct delivery versus authenticated relay and configure accordingly.
 - [ ] Add delivery result, retry/bounce handling, and prevent duplicate sends.
 - [ ] Verify delivery to Gmail, AOL, and Outlook test mailboxes.
 
-Proposed gateway: Amazon SES SMTP. Its sandbox only permits verified recipients;
-production access enables sending to arbitrary recipients. The SES sender domain
-must be verified. No DNS records, SES account, or system mail configuration has
-been changed. Incoming external mail remains out of scope for this milestone.
+Postfix is the selected local MTA. The application submits mail to its sendmail
+interface; Postfix is not installed or configured by the application. A queued
+status confirms only local MTA acceptance. No
+DNS records or system mail configuration have been changed. Incoming external mail
+remains out of scope for this milestone.
