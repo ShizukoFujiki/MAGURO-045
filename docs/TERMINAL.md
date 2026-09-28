@@ -215,6 +215,23 @@ Neither DNS nor system mail settings have been changed by this project.
 If Postfix is not installed, the delivery request reports that and leaves the
 message eligible for a later submission.
 
+### Preparing Postfix on Ubuntu
+
+This host's outbound connection to Gmail on port 25 timed out, and its IPv4 PTR
+is a dynamic Optimum hostname. Direct delivery is therefore not the path to use
+here. The domain's DNS is hosted at Cloudflare; current lookups returned no MX,
+SPF, or DMARC records. Outbound sending should use Postfix as a local queue and
+an authenticated SMTP relay as its upstream.
+
+The reviewed setup helper is `scripts/configure-postfix-relay.sh`. It installs
+Postfix and SASL support, limits SMTP listening to loopback, requires TLS to the
+relay, and asks for the SMTP credentials without putting them in shell history.
+It refuses to overwrite an existing Postfix installation. **Do not run it until
+the relay provider and sender identity are selected and the configuration has
+been reviewed.** The script has not been run; no packages or system settings have
+been changed. DNS authentication (SPF, DKIM, and DMARC) is a separate step after
+the relay provider gives us the required records.
+
 ## Trust and current limits
 
 All clients currently share one credential. From addresses are client-supplied,
