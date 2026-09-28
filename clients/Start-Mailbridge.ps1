@@ -7,6 +7,7 @@ param(
     [ValidateRange(1024,65535)][int]$ServerPort = 8787
 )
 $ErrorActionPreference = 'Stop'
+$Host.UI.RawUI.WindowTitle = 'Mailbridge'
 $client = Join-Path $PSScriptRoot 'mailbridge.py'
 $state = Join-Path $env:USERPROFILE '.mailbridge'
 $configPath = Join-Path $state 'config.json'
