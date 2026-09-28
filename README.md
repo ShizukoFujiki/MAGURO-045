@@ -115,6 +115,11 @@ and requires the local `/usr/sbin/sendmail` command. The C service does not
 install or configure Postfix; Internet reachability, DNS authentication, and sender
 reputation remain server/domain setup requirements.
 
+For a loopback-only Postfix authenticated relay setup, see
+[`scripts/configure-postfix-relay.sh`](scripts/configure-postfix-relay.sh) and the
+Postfix section in [the terminal guide](docs/TERMINAL.md). Review the provider and
+sender domain before running that system-changing script.
+
 ## Project tracking
 
 See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for scope and [PROGRESS.md](PROGRESS.md)
