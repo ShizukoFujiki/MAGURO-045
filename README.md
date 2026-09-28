@@ -120,6 +120,9 @@ For a loopback-only Postfix authenticated relay setup, see
 Postfix section in [the terminal guide](docs/TERMINAL.md). Review the provider and
 sender domain before running that system-changing script.
 
+Public inbound email is a planned gateway-based milestone; the service API will
+remain private. See the inbound section in [the terminal guide](docs/TERMINAL.md).
+
 ## Project tracking
 
 See [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for scope and [PROGRESS.md](PROGRESS.md)
