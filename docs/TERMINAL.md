@@ -198,13 +198,15 @@ local Postfix-compatible submission command. Delivery is opt-in so the normal
 python3 clients/mailbridge.py send someone@gmail.com --subject 'Summary' \
   --body 'Here is the summary.' --internet
 python3 clients/mailbridge.py delivery-status MESSAGE_ID
+python3 clients/mailbridge.py deliver MESSAGE_ID
 ```
 
 The same `--internet` option is available for `reply`, including file attachments.
 A status of `queued` means the local MTA accepted the message
 into its queue, not that the recipient's provider delivered it. `attempted` means
 Mailbridge cannot safely determine the outcome; do not resubmit automatically, as
-that could create a duplicate.
+that could create a duplicate. `deliver MESSAGE_ID` submits an existing message
+again only when no earlier attempt was recorded.
 
 This code does not install or configure Postfix. Direct delivery requires the
 server network and domain to be accepted by recipient providers. Postfix may
