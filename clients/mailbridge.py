@@ -130,6 +130,13 @@ class Client:
         self.request('POST', f'messages/{mid}/deliver', b'', headers)
         print('Accepted by the local Postfix queue. This does not confirm delivery to the recipient.')
 
+    def redeliver(self, ref):
+        mid = self.resolve(ref)
+        meta = self.metadata(mid)
+        if meta.get('from_legacy') or meta.get('from') != self.address or not meta.get('to'):
+            raise ValueError('Only an addressed message sent from this configured mailbox can be submitted')
+        self.deliver(mid, meta['to'], urllib.parse.unquote(meta['subject']), meta.get('filename', ''))
+
     def send(self, to, subject, body, filename=None, reply='', internet=False):
         health = json.loads(self.request('GET', 'health'))
         if 'addressed-mail' not in health.get('features', []):
@@ -219,6 +226,7 @@ def parser():
     download = sub.add_parser('download'); download.add_argument('message'); download.add_argument('output')
     attach = sub.add_parser('attach'); attach.add_argument('message'); attach.add_argument('file')
     delivery = sub.add_parser('delivery-status'); delivery.add_argument('message')
+    submit = sub.add_parser('deliver'); submit.add_argument('message')
     return p
 
 
@@ -230,6 +238,8 @@ def execute(client, args):
         print(client.request('GET', 'health').decode())
     elif cmd == 'delivery-status':
         print(client.request('GET', f'messages/{client.resolve(args.message)}/delivery-status').decode())
+    elif cmd == 'deliver':
+        client.redeliver(args.message)
     elif cmd == 'read':
         client.read(args.message)
     elif cmd == 'send':
