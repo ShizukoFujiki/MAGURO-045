@@ -303,7 +303,11 @@ static void route(int c, const char *method, const char *path, const char *body,
         }
         char state[32] = {0};
         int sf = openat(m, "delivery-status", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (sf >= 0) { ssize_t got_state = read(sf, state, sizeof state - 1); close(sf); if (got_state < 0) state[0] = 0; }
+        if (sf >= 0) {
+            ssize_t got_state = read(sf, state, sizeof state - 1);
+            close(sf);
+            if (got_state < 0) { close(m); error_response(c, 500, "Could not read delivery status\n"); return; }
+        } else if (errno != ENOENT) { close(m); error_response(c, 500, "Could not read delivery status\n"); return; }
         if (state[0]) {
             close(m); error_response(c, 409, "Delivery already attempted; check delivery-status before retrying\n"); return;
         }
@@ -349,7 +353,8 @@ static void route(int c, const char *method, const char *path, const char *body,
             close(sf);
             if (got_state < 0) { close(m); error_response(c, 500, "Could not read delivery status\n"); return; }
         }
-        else strcpy(state, "not_submitted");
+        else if (errno == ENOENT) strcpy(state, "not_submitted");
+        else { close(m); error_response(c, 500, "Could not read delivery status\n"); return; }
         char json[96];
         int count = snprintf(json, sizeof json, "{\"status\":\"%s\"}", state);
         close(m);
