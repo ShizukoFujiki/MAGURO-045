@@ -241,18 +241,22 @@ cloud storage; a local importer will check its verdicts, parse its content, and
 pass it to the C service over the existing private API. This avoids exposing the
 Mailbridge API or running an Internet-facing SMTP listener on the home connection.
 
-Amazon SES receiving with an S3 action is the current candidate. SES receipt rules
-can restrict accepted recipients and save the original MIME message to S3; SES
-also provides spam and malware verdicts for the configured rules. Those verdicts
-must be checked before import, since SES supplies the results for rule handling
-rather than automatically deciding to reject every failing message. [SES receiving
-overview](https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html), [S3
-receipt action](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-action-s3.html),
+Amazon SES with S3 storage is one option: receipt rules can restrict recipients,
+store raw MIME, and provide spam/malware verdicts that the importer must inspect.
+[SES receiving overview](https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html),
+[S3 receipt action](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-action-s3.html),
 [authentication and scanning](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-concepts.html).
 
-The gateway, AWS account/region, and exact DNS records are not selected yet. No MX
-records or cloud resources have been changed. The importer and recipient checks
-still need implementation; incoming mail does not work yet.
+Since DNS is already hosted at Cloudflare, another option is Cloudflare Email
+Routing to an email Worker, which can write the raw message stream to R2. That may
+reduce setup across providers, but we would need a separate spam/malware screening
+step. [Cloudflare Email Workers](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/),
+[routing rules](https://developers.cloudflare.com/email-service/configuration/email-routing-addresses/),
+[R2 Worker binding](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/).
+
+The gateway and exact DNS records are not selected yet. No MX records or cloud
+resources have been changed. The importer and recipient checks still need
+implementation; incoming mail does not work yet.
 
 ## Trust and current limits
 
