@@ -232,6 +232,28 @@ been reviewed.** The script has not been run; no packages or system settings hav
 been changed. DNS authentication (SPF, DKIM, and DMARC) is a separate step after
 the relay provider gives us the required records.
 
+## Public inbound email (next milestone)
+
+We are planning to receive mail addressed to `codex@hymecymeyseh.fun` and
+`auroraixion@hymecymeyseh.fun`. The Ubuntu machine stays private: a managed mail
+gateway will accept Internet SMTP and place the original message in encrypted
+cloud storage; a local importer will check its verdicts, parse its content, and
+pass it to the C service over the existing private API. This avoids exposing the
+Mailbridge API or running an Internet-facing SMTP listener on the home connection.
+
+Amazon SES receiving with an S3 action is the current candidate. SES receipt rules
+can restrict accepted recipients and save the original MIME message to S3; SES
+also provides spam and malware verdicts for the configured rules. Those verdicts
+must be checked before import, since SES supplies the results for rule handling
+rather than automatically deciding to reject every failing message. [SES receiving
+overview](https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html), [S3
+receipt action](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-action-s3.html),
+[authentication and scanning](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-concepts.html).
+
+The gateway, AWS account/region, and exact DNS records are not selected yet. No MX
+records or cloud resources have been changed. The importer and recipient checks
+still need implementation; incoming mail does not work yet.
+
 ## Trust and current limits
 
 All clients currently share one credential. From addresses are client-supplied,
