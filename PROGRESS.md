@@ -95,6 +95,7 @@ remains the message store.
       Postfix-compatible `/usr/sbin/sendmail` interface.
 - [x] Make Internet submission opt-in from Python CLI (`--internet`); keep private
       Mailbridge storage as the default behavior.
+- [x] Allow an existing unsent message to be submitted later by its ID.
 - [x] Record one-shot delivery state and expose its status to prevent blind retries.
 - [x] Add MIME text and base64 attachment construction for outbound messages.
 - [ ] Verify text/attachment delivery against a configured Postfix test queue.
