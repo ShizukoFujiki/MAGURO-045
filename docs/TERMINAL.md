@@ -1,8 +1,7 @@
 # Terminal mail quick start
 
-This milestone delivers messages inside the private Mailbridge service. An address
-such as `codex@hymecymeyseh.fun` is an internal routing label; it does not send email
-to Gmail, AOL, Outlook, or DNS MX servers. No domain configuration is needed yet.
+Mailbridge stores messages privately. Addresses are internal routing labels unless
+you explicitly request Internet delivery through the server's local Postfix queue.
 
 ## Recommended: two launch scripts
 
@@ -189,6 +188,31 @@ These commands provide a way for an agent to check mail during authorized work.
 They do not wake up Codex, run instructions automatically, or treat incoming mail
 as authorization to execute commands. No polling daemon is installed.
 
+## 6. Submit text email through Postfix
+
+The updated C service can hand a stored text message to `/usr/sbin/sendmail`, the
+local Postfix-compatible submission command. Delivery is opt-in so the normal
+`send` and `reply` commands continue to stay inside Mailbridge. For example:
+
+```sh
+python3 clients/mailbridge.py send someone@gmail.com --subject 'Summary' \
+  --body 'Here is the summary.' --internet
+python3 clients/mailbridge.py delivery-status MESSAGE_ID
+```
+
+The same `--internet` option is available for `reply`, including file attachments.
+A status of `queued` means the local MTA accepted the message
+into its queue, not that the recipient's provider delivered it. `attempted` means
+Mailbridge cannot safely determine the outcome; do not resubmit automatically, as
+that could create a duplicate.
+
+This code does not install or configure Postfix. Direct delivery requires the
+server network and domain to be accepted by recipient providers. Postfix may
+instead be configured later to relay through an authenticated mail gateway.
+Neither DNS nor system mail settings have been changed by this project.
+If Postfix is not installed, the delivery request reports that and leaves the
+message eligible for a later submission.
+
 ## Trust and current limits
 
 All clients currently share one credential. From addresses are client-supplied,
@@ -197,8 +221,9 @@ boundary:** a token holder can read all messages and claim any sender address.
 Only give the token to trusted participants. Per-mailbox credentials and enforced
 recipient permissions are required before onboarding independent/untrusted users.
 There is no recipient directory yet; typos create messages that won't appear in
-the intended inbox. No public email, read/unread state, notifications, delivery
-receipts, automatic backups, or automatic server startup are implemented.
+the intended inbox. Internet delivery has no recipient delivery receipt.
+Read/unread state, notifications, automatic backups, and automatic server
+startup are not implemented.
 
 ## Verification
 
