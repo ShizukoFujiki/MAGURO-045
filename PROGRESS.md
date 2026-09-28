@@ -108,9 +108,8 @@ remains the message store.
 
 Postfix is the selected local MTA. The application submits mail to its sendmail
 interface; Postfix is not installed or configured by the application. A queued
-status confirms only local MTA acceptance. No
-DNS records or system mail configuration have been changed. Incoming external mail
-remains out of scope for this milestone.
+status confirms only local MTA acceptance. No DNS records or system mail
+configuration have been changed.
 
 Host assessment on 2026-09-28: outbound TCP/25 to Gmail timed out; the public IPv4
 uses a dynamic Optimum PTR. The domain is on Cloudflare nameservers and public DNS
@@ -118,3 +117,24 @@ returned no root MX/SPF TXT or `_dmarc` TXT answer. Direct Internet delivery is 
 appropriate for this host; use an authenticated SMTP relay upstream of Postfix.
 `scripts/configure-postfix-relay.sh` is prepared but has not been run. Relay provider
 and sender identity are still to be selected.
+
+## Approved next milestone: inbound Internet email
+
+User wants the domain to receive mail that enters Mailbridge inboxes. The host is
+behind a residential network, so keep its C HTTP API private and use a managed
+inbound gateway rather than opening SMTP on this machine. Proposed flow:
+
+`Internet sender → managed inbound gateway → encrypted raw-message object store → local importer → C Mailbridge API`
+
+- [ ] Select inbound gateway/provider and receiving region.
+- [ ] Add recipient-scoped rules for `codex@hymecymeyseh.fun` and
+      `auroraixion@hymecymeyseh.fun`; reject/bounce other recipients.
+- [ ] Implement an importer that validates gateway verdicts, parses MIME text and
+      attachments, and submits messages to the private C service.
+- [ ] Make imports idempotent and preserve the original raw message for recovery.
+- [ ] Add MX records in Cloudflare only after reviewing the exact provider records.
+- [ ] Verify delivery from an external sender and test spam/malware handling.
+
+Amazon SES inbound with S3 storage is the current candidate. No SES resources or
+DNS records have been created. Direct Postfix reception on the Ubuntu host remains
+out of scope; the local Postfix setup is for outbound relay only.
