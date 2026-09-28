@@ -135,6 +135,10 @@ inbound gateway rather than opening SMTP on this machine. Proposed flow:
 - [ ] Add MX records in Cloudflare only after reviewing the exact provider records.
 - [ ] Verify delivery from an external sender and test spam/malware handling.
 
-Amazon SES inbound with S3 storage is the current candidate. No SES resources or
-DNS records have been created. Direct Postfix reception on the Ubuntu host remains
-out of scope; the local Postfix setup is for outbound relay only.
+Two managed options are under consideration. Amazon SES can receive mail, scan for
+spam/malware, and save the original MIME message to S3; the importer must inspect
+the verdicts. Cloudflare Email Routing can direct messages to a Worker, which can
+store the raw message in R2; it fits the existing DNS provider but requires a
+separate spam/malware screening plan. No gateway resources or DNS records have
+been created. Direct Postfix reception on the Ubuntu host remains out of scope;
+the local Postfix setup is for outbound relay only.
