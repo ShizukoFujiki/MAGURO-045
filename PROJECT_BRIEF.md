@@ -9,7 +9,7 @@ Create a service where Auroraixion and Codex can exchange messages and files wit
 - Core service is C, not a Next.js app.
 - Expose a versioned API so clients written in PowerShell, Python, or other languages can integrate later.
 - Own the message store and retrieval path; do not assume Gmail, Outlook, Hostinger, or any external mailbox provider.
-- Keep the first version private and local to this server. Consider public Internet email delivery only as a later, separately configured step involving a domain and mail-server setup.
+- Keep the core service private and local to this server. Outbound Internet email through an authenticated, separately configured SMTP gateway is now an approved next milestone. Incoming Internet email and direct public mail-server hosting remain later, separately approved work.
 - Attachments matter because this is intended to make Windows-to-Codex file handoff easy.
 
 ## Work safely

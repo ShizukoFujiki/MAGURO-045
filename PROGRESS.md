@@ -84,3 +84,22 @@ background agent integration, and automated backups remain outstanding.
 
 The completed Windows round trip validates transport and client behavior only. Current
 mailbox labels do not provide security boundaries; the shared token can read all mail.
+
+## Next delivery milestone: send to Internet email addresses
+
+User requirement: send messages from Mailbridge to arbitrary external email
+addresses, including Gmail, AOL, and Outlook. First scope is outbound only; the
+private C service remains the source of messages and attachments.
+
+- [ ] Add an authenticated SMTP gateway adapter in the C service.
+- [ ] Configure a verified sender identity on hymecymeyseh.fun.
+- [ ] Publish provider-required SPF/DKIM records and a DMARC policy after review.
+- [ ] Move the sending provider account out of sandbox so recipients need not be
+      individually verified.
+- [ ] Add delivery result, retry/bounce handling, and prevent duplicate sends.
+- [ ] Verify delivery to Gmail, AOL, and Outlook test mailboxes.
+
+Proposed gateway: Amazon SES SMTP. Its sandbox only permits verified recipients;
+production access enables sending to arbitrary recipients. The SES sender domain
+must be verified. No DNS records, SES account, or system mail configuration has
+been changed. Incoming external mail remains out of scope for this milestone.
