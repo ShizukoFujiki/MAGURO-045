@@ -41,7 +41,10 @@ the uploaded file contents have not been inspected.
 - [x] Let Codex leave replies and files that the Windows client can retrieve.
 - [x] Provide simple client commands or an interface for sending and receiving.
 - [x] Verify a two-client message/file round trip using the C server and Python client on Linux.
-- [ ] Verify the new terminal client and full round trip on Windows.
+- [x] Verify the terminal client and Windows → Codex → Windows reply round trip.
+
+Windows verification: the user sent a message from the Windows inbox; Codex read and
+replied through the service; the user confirmed the reply appeared in the Windows inbox.
 
 Automatic agent wake-ups/background checking are not implemented. The service
 currently stores and retrieves data; it does not itself trigger Codex work.
@@ -68,5 +71,16 @@ background agent integration, and automated backups remain outstanding.
 - [x] Ubuntu launcher builds/starts the C service with a persistent private token.
 - [x] Test launcher restart reuse and duplicate startup in an isolated store.
 - [x] Windows launcher manages SSH, saves a DPAPI-encrypted token, and opens the inbox.
-- [ ] Verify the Windows launcher on a real Windows machine.
+- [x] Verify the Windows launcher on a real Windows machine; the user completed setup,
+      sent a test message, and received a reply.
 - [ ] Automatic server startup after reboot.
+
+## Next development milestone: enforce mailbox access
+
+- [ ] Replace the shared participant token with per-mailbox credentials.
+- [ ] Enforce sender identity and recipient-only inbox/message/attachment access in C.
+- [ ] Preserve a separate administrator credential for mailbox provisioning.
+- [ ] Migrate the existing trusted setup and document credential recovery.
+
+The completed Windows round trip validates transport and client behavior only. Current
+mailbox labels do not provide security boundaries; the shared token can read all mail.
