@@ -1,0 +1,13 @@
+{
+  "name": "mailbridge-cloudflare-inbound",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "wrangler": "^4.143.0"
+  }
+}

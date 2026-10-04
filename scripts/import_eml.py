@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Import one raw RFC 5322 message into the private Mailbridge API.
+
+The raw source remains in its gateway/spool storage. This importer does not
+claim to authenticate the sender or screen spam/malware.
+"""
+import argparse
+import hashlib
+from email import policy
+from email.header import decode_header, make_header
+from email.parser import BytesParser
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+LIMIT = 16 * 1024 * 1024
+ADDRESS = re.compile(r'[a-z0-9._+\-]+@[a-z0-9._\-]+\Z')
+ALLOWED_RECIPIENTS = {
+    'codex@hymecymeyseh.fun',
+    'auroraixion@hymecymeyseh.fun',
+}
+
+
+def decode(value):
+    return str(make_header(decode_header(value or '')))
+
+
+def parse_eml(raw, recipient):
+    if len(raw) > LIMIT:
+        raise ValueError('Raw message exceeds Mailbridge 16 MiB limit')
+    recipient = recipient.lower()
+    if recipient not in ALLOWED_RECIPIENTS:
+        raise ValueError('Recipient is not one of the configured Mailbridge inboxes')
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    sender = (message['From'].addresses[0].addr_spec.lower()
+              if message['From'] and message['From'].addresses else '')
+    if not ADDRESS.fullmatch(sender):
+        raise ValueError('Message needs one valid From address')
+    subject = decode(str(message['Subject']) if message['Subject'] else '')
+    if len(subject.encode('utf-8')) > 330:
+        subject = subject.encode('utf-8')[:330].decode('utf-8', errors='ignore')
+
+    plain = []
+    attachments = []
+    for part in message.walk():
+        if part.is_multipart():
+            continue
+        filename = part.get_filename()
+        content_type = part.get_content_type().lower()
+        if filename is not None or part.get_content_disposition() == 'attachment':
+            payload = part.get_payload(decode=True) or b''
+            attachments.append((decode(filename or 'attachment'), payload))
+        elif content_type == 'text/plain' and part.get_content_disposition() != 'attachment':
+            try:
+                value = part.get_content()
+            except (LookupError, UnicodeError):
+                value = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
+            plain.append(str(value))
+    if len(attachments) > 1:
+        raise ValueError('Mailbridge currently supports one attachment; message left unimported')
+    body = '\n'.join(plain).encode('utf-8')
+    if len(body) > LIMIT:
+        raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')
+    filename, attachment = attachments[0] if attachments else ('', None)
+    if len(encoded(filename)) >= 768:
+        raise ValueError('Attachment filename is too long for Mailbridge metadata')
+    if attachment is not None and len(attachment) > LIMIT:
+        raise ValueError('Decoded attachment exceeds Mailbridge 16 MiB limit')
+    return {
+        'from': sender,
+        'to': recipient,
+        'subject': subject,
+        'body': body,
+        'filename': filename,
+        'attachment': attachment,
+    }
+
+
+def encoded(value):
+    return urllib.parse.quote(value, safe='')
+
+
+def import_message(path, recipient, url, token, dry_run=False):
+    raw = Path(path).read_bytes()
+    source_key = hashlib.sha256(raw).hexdigest()
+    parsed = parse_eml(raw, recipient)
+    if dry_run:
+        print(json.dumps({'from': parsed['from'], 'to': parsed['to'],
+                          'subject': parsed['subject'],
+                          'attachment': parsed['filename'] or None,
+                          'body_bytes': len(parsed['body']),
+                          'attachment_bytes': len(parsed['attachment'] or b'')}, ensure_ascii=False))
+        return None
+    url = url.rstrip('/')
+    if url != 'http://127.0.0.1:8787' and not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}', url):
+        raise ValueError('API URL must be loopback HTTP reached through the SSH tunnel')
+    headers = {
+        'Authorization': 'Bearer ' + token,
+        'X-Mailbridge-From': parsed['from'],
+        'X-Mailbridge-To': parsed['to'],
+        'X-Mailbridge-Subject': encoded(parsed['subject']),
+        'X-Mailbridge-Filename': encoded(parsed['filename']),
+        'X-Mailbridge-Source-Key': source_key,
+    }
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url + '/v1/messages', data=parsed['body'],
+                                     headers=headers, method='POST')
+    try:
+        with opener.open(request, timeout=15) as response:
+            mid = json.loads(response.read())['id']
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f'Mailbridge API returned HTTP {exc.code}') from None
+    except urllib.error.URLError:
+        raise RuntimeError('Cannot connect to Mailbridge; check the service and SSH tunnel') from None
+    if parsed['attachment'] is not None:
+        attach = urllib.request.Request(url + f'/v1/messages/{mid}/attachment',
+                                        data=parsed['attachment'],
+                                        headers={'Authorization': 'Bearer ' + token,
+                                                 'Content-Type': 'application/octet-stream'},
+                                        method='PUT')
+        try:
+            with opener.open(attach, timeout=15):
+                pass
+        except (urllib.error.HTTPError, urllib.error.URLError):
+            raise RuntimeError(f'Message {mid} was created but attachment upload failed; recover from the raw source before retrying') from None
+    return mid
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('eml', type=Path)
+    parser.add_argument('--to', required=True, help='Allowlisted Mailbridge inbox address')
+    parser.add_argument('--url', default='http://127.0.0.1:8787')
+    parser.add_argument('--dry-run', action='store_true')
+    args = parser.parse_args()
+    token = os.environ.get('MAILBRIDGE_TOKEN', '')
+    if not args.dry_run and not token:
+        parser.error('Set MAILBRIDGE_TOKEN in the importer environment')
+    mid = import_message(args.eml, args.to, args.url, token, args.dry_run)
+    if mid:
+        print(f'Imported as Mailbridge message {mid}')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f'Error: {exc}', file=sys.stderr)
+        raise SystemExit(1)

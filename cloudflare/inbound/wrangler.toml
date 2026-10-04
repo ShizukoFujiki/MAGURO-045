@@ -1,0 +1,17 @@
+name = "mailbridge-inbound"
+main = "src/index.ts"
+compatibility_date = "2026-09-28"
+
+# These addresses create Worker routes when deployed. Do not publish DNS/MX
+# changes until the route and quarantine/import policy have been reviewed.
+addresses = [
+  "codex@hymecymeyseh.fun",
+  "auroraixion@hymecymeyseh.fun",
+]
+
+[[kv_namespaces]]
+binding = "INBOUND_RAW"
+id = "855719b72f2047a8befe5592d3cb05c7"
+
+[observability]
+enabled = true

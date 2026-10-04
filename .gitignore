@@ -1,5 +1,7 @@
 /build/
 /data/
+node_modules/
+.wrangler/
 *.token
 .env
 .env.*
@@ -10,3 +12,6 @@ backup_codes.txt
 /.agents/
 /.codex/
 __pycache__/
+/.runtime/
+.runtime/
+windows-token.xml

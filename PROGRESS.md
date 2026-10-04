@@ -1,6 +1,6 @@
 # Project progress
 
-Updated: 2026-09-26
+Updated: 2026-10-04
 
 ## Objective
 
@@ -35,12 +35,16 @@ the uploaded file contents have not been inspected.
 
 ## Next milestone: complete the two-way exchange
 
-- [ ] Define sender/recipient metadata and reply relationships.
-- [ ] Add an inbox workflow that discovers incoming messages without manually
+- [x] Define sender/recipient metadata and reply relationships.
+- [x] Add an inbox workflow that discovers incoming messages without manually
       passing message IDs through chat.
-- [ ] Let Codex leave replies and files that the Windows client can retrieve.
-- [ ] Provide simple client commands or an interface for sending and receiving.
-- [ ] Verify a complete Windows-to-Codex-to-Windows message and file round trip.
+- [x] Let Codex leave replies and files that the Windows client can retrieve.
+- [x] Provide simple client commands or an interface for sending and receiving.
+- [x] Verify a two-client message/file round trip using the C server and Python client on Linux.
+- [x] Verify the terminal client and Windows → Codex → Windows reply round trip.
+
+Windows verification: the user sent a message from the Windows inbox; Codex read and
+replied through the service; the user confirmed the reply appeared in the Windows inbox.
 
 Automatic agent wake-ups/background checking are not implemented. The service
 currently stores and retrieves data; it does not itself trigger Codex work.
@@ -57,3 +61,176 @@ Record completed behavior and validation in commits. Update this file when a
 milestone changes. Once connected to GitHub, track concrete remaining work in
 issues and link those issues from the relevant pull requests. Never attach real
 tokens, recovery codes, or uploaded message contents to commits or issues.
+
+Terminal milestone: see docs/TERMINAL.md. Addresses are client-supplied routing
+labels, not access controls. Per-mailbox authorization, a recipient directory,
+background agent integration, and automated backups remain outstanding.
+
+## Repeatable startup
+
+- [x] Ubuntu launcher builds/starts the C service with a persistent private token.
+- [x] Test launcher restart reuse and duplicate startup in an isolated store.
+- [x] Windows launcher manages SSH, saves a DPAPI-encrypted token, and opens the inbox.
+- [x] Verify the Windows launcher on a real Windows machine; the user completed setup,
+      sent a test message, and received a reply.
+- [ ] Automatic server startup after reboot.
+
+## Next development milestone: enforce mailbox access
+
+- [ ] Replace the shared participant token with per-mailbox credentials.
+- [ ] Enforce sender identity and recipient-only inbox/message/attachment access in C.
+- [ ] Preserve a separate administrator credential for mailbox provisioning.
+- [ ] Migrate the existing trusted setup and document credential recovery.
+
+The completed Windows round trip validates transport and client behavior only. Current
+mailbox labels do not provide security boundaries; the shared token can read all mail.
+
+## Current delivery milestone: submit email to Postfix
+
+User requirement: send messages from Mailbridge to arbitrary external email
+addresses, including Gmail, AOL, and Outlook. Outbound only; the private C service
+remains the message store.
+
+- [x] Add an authenticated API route that submits stored mail using the local
+      Postfix-compatible `/usr/sbin/sendmail` interface.
+- [x] Make Internet submission opt-in from Python CLI (`--internet`); keep private
+      Mailbridge storage as the default behavior.
+- [x] Allow an existing unsent message to be submitted later by its ID.
+- [x] Record one-shot delivery state and expose its status to prevent blind retries.
+- [x] Add MIME text and base64 attachment construction for outbound messages.
+- [ ] Verify text/attachment delivery against a configured Postfix test queue.
+- [ ] Install/configure Postfix after reviewing actual server network capability.
+- [ ] Configure a verified sender identity on hymecymeyseh.fun.
+- [ ] Publish provider-required SPF/DKIM records and a DMARC policy after review.
+- [x] Determine that direct delivery is unsuitable and choose an authenticated
+      relay direction; Brevo Free is the current low-cost candidate.
+- [ ] Create/verify the relay account, authenticate the sender domain, and configure Postfix.
+- [ ] Add delivery result, retry/bounce handling, and prevent duplicate sends.
+- [ ] Verify delivery to Gmail, AOL, and Outlook test mailboxes.
+
+Postfix is the selected local MTA. The application submits mail to its sendmail
+interface; Postfix is not installed or configured by the application. A queued
+status confirms only local MTA acceptance. No Postfix system configuration or
+outbound-provider authentication records have been added.
+
+Host assessment on 2026-09-28: outbound TCP/25 to Gmail timed out; the public IPv4
+uses a dynamic Optimum PTR. At that time the domain had no root MX/SPF TXT or
+`_dmarc` TXT answer. Cloudflare Email Routing has since added root MX, SPF, and
+DKIM records for inbound routing. Direct Internet delivery is not appropriate for
+this host; use an authenticated SMTP relay upstream of Postfix.
+`scripts/configure-postfix-relay.sh` is prepared with Brevo SMTP as its suggested
+default, but has not been run. The user must create/verify the provider account,
+authenticate the sender domain, and obtain the SMTP credentials. The root SPF
+record already added for Cloudflare Email Routing must be preserved and merged if
+the relay setup asks for SPF; no second SPF record should be created.
+
+## Approved next milestone: inbound Internet email
+
+User wants the domain to receive mail that enters Mailbridge inboxes. The host is
+behind a residential network, so keep its C HTTP API private and use a managed
+inbound gateway rather than opening SMTP on this machine. Proposed flow:
+
+`Internet sender → managed inbound gateway → Cloudflare KV archive → local review spool → C Mailbridge API`
+
+- [x] Select Cloudflare Email Routing + Worker + Workers KV as the low-cost inbound direction.
+- [x] Add recipient-scoped rules for `codex@hymecymeyseh.fun` and
+      `auroraixion@hymecymeyseh.fun`; reject/bounce other recipients.
+- [x] Implement and test a local raw `.eml` importer that parses MIME text and one
+      attachment and submits it to the private C service.
+- [x] Build the Cloudflare Worker to archive raw email and envelope metadata in KV,
+      enforce the two inbox recipients, and leave all accepted mail pending review.
+- [x] Type-check the Worker and simulate accepted/rejected recipients with Wrangler;
+      verify the accepted raw message and review metadata in local KV storage.
+- [x] Create the free Workers KV namespace `MAILBRIDGE_INBOUND`.
+- [x] Build and test a KV fetcher that copies raw messages and metadata to a
+      private review spool without deleting or importing cloud objects.
+- [x] Deploy the Worker and configure recipient routes after local validation.
+- [x] Support manual review and dry-run before importing a spooled message.
+- [ ] Add reliable KV acknowledgment after import while retaining recovery copy.
+- [ ] Add a spam/authentication screening policy before automatic import.
+- [x] Make inbound imports idempotent using a SHA-256 key derived from the raw `.eml`;
+      preserve the original raw message for recovery.
+- [x] Add Cloudflare Email Routing MX/SPF/DKIM records after reviewing the exact records.
+- [x] Verify plain-text delivery from Proton to the codex inbox and import it.
+- [x] Test external attachment delivery through review and Mailbridge import.
+- [ ] Define spam/malware screening before unattended import.
+
+The first inbound direction is Cloudflare Email Routing, a Worker, and Workers KV.
+R2 was unavailable without enabling its billing setup, so KV is used within its
+free limits instead. Worker source and Wrangler configuration are in
+`cloudflare/inbound/`; it stores raw mail
+and envelope metadata for only the two project addresses and marks objects pending
+review. Wrangler type-checking and local KV email simulation verified accepted
+mail is saved and unapproved recipients are rejected. Email Routing is enabled
+for `hymecymeyseh.fun`; Cloudflare added three root MX records, root SPF TXT, and
+the `cf2024-1._domainkey` DKIM TXT record. Worker `mailbridge-inbound` is deployed
+with routes for `codex@hymecymeyseh.fun` and `auroraixion@hymecymeyseh.fun` only.
+A Proton message dated 2026-09-29 reached the local review spool and was imported;
+the 2026-09-30 follow-up verified its parsed body and sender/recipient exactly match
+stored message `29fe01c6bc6e30c52eb861ec26e38248`. Its saved Cloudflare
+Authentication-Results report SPF, DKIM, and DMARC passing. This verifies the
+previous plain-text test, not attachment delivery or spam/malware handling.
+The raw `.eml`
+importer is implemented in `scripts/import_eml.py`; it handles text/plain plus at
+most one attachment and is also allowlisted to those addresses. Neither component
+authenticates the claimed From address or detects spam/malware. Reviewed-message
+acknowledgment and security screening remain unfinished. The Ubuntu poller needs a narrowly scoped
+Cloudflare KV read token. Direct Postfix reception on the Ubuntu
+host remains out of scope; the local Postfix setup is for outbound relay only.
+
+### Inbound testing follow-up: 2026-09-30 (America/New_York)
+
+- Restarted the local server with the existing token; authenticated health check passed.
+- Confirmed the previous Proton test was already imported; did not create a duplicate.
+- The temporary Node runtime and Wrangler login directory from the previous session
+  were absent. Restored Node 24 from an existing local archive to
+  `/home/maildev/.local/mailbridge-node24`; project Wrangler remains 4.143.0.
+- Wrangler reports no authentication. Started device sign-in; fresh remote KV
+  inspection and a new external delivery test remain pending authentication.
+
+### Inbound testing follow-up: 2026-10-01
+
+- Restored Wrangler device login and verified the account has access to the
+  configured namespace `MAILBRIDGE_INBOUND`.
+- Found two pending Proton test messages. The 2026-09-29 18:58 UTC message was
+  already present in Mailbridge. Retrieved the earlier 17:31 UTC test into the
+  private review spool; Cloudflare headers report SPF, DKIM, and DMARC pass, with
+  `X-CF-SpamH-Score: 1`. The message is plain text with no attachment.
+- Dry-run parsing succeeded. Imported the message as
+  `9ebfdc5391a071a300f349f6b9cfc8e1`; checked that stored text matches the raw
+  message's plain-text part. The original `.eml` remains in the private spool and
+  both objects remain in KV. At that point remote acknowledgment was deferred;
+  retry-safe import is now implemented, but remote acknowledgment still needs a
+  write-scoped KV workflow that retains the raw recovery value.
+- Confirmed a fresh message addressed to the auroraixion inbox arrived in KV on
+  2026-10-01. SPF, DKIM, and DMARC passed. Although the requested test was a small
+  text file, the email contained one 11,370,424-byte MP4 attachment. Dry-run parsing
+  succeeded; imported as `93fd404f7bb0a41a229c393b93464188`; byte comparison confirmed
+  the stored attachment exactly matches the decoded original. The `.eml` remains
+  in the private review spool and KV. This verifies attachment handling, not
+  malware scanning or `.txt` attachment behavior.
+
+### Import recovery follow-up: 2026-10-02
+
+- Added `X-Mailbridge-Source-Key`, computed as SHA-256 of the complete raw `.eml`.
+  The C API stores it with message metadata and returns the existing message ID on
+  repeats. Retrying the importer therefore reuses the same message and can finish
+  an attachment upload after a prior interruption.
+- Added an integration check that imports the same `.eml` twice, receives the same
+  ID, and confirms the message list does not gain a duplicate. `make test` passed,
+  including launcher integration checks.
+- Cloudflare KV values remain intact. Remote acknowledgment and malware screening
+  remain outstanding; this change does not make unauthenticated messages safe to
+  import automatically.
+- The legacy messages imported before this feature was added do not have source
+  keys in their stored metadata; retry protection applies to new imports.
+
+### Restart and checkpoint: 2026-10-04
+
+- Restarted Mailbridge with the existing private token; authenticated health
+  returned `status: ok` on `127.0.0.1:8787`.
+- Re-ran `make test`: service/client/import integration and launcher tests passed.
+- Re-ran the inbound Worker TypeScript check (`npm run check`): passed.
+- Prepared the completed messaging, launcher, outbound submission, and inbound
+  review/import work for a local Git checkpoint. Runtime mail, credentials, and
+  build output remain excluded. Automatic startup after reboot remains pending.
