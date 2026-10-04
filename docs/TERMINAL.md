@@ -291,15 +291,16 @@ attachment; larger messages need a clear reject/quarantine path.
 
 After the Worker is deployed and routing enabled, `scripts/fetch_inbound.py` copies
 values to `.runtime/inbound-review/` (0700 directory, 0600 files). It uses only
-Python's standard library. Set `CLOUDFLARE_API_TOKEN` (scoped to read the one KV
-namespace), `CLOUDFLARE_ACCOUNT_ID`, and `MAILBRIDGE_KV_NAMESPACE_ID`. Run it on
+Python's standard library. Set `CLOUDFLARE_API_TOKEN` (Workers KV Storage read permission,
+with the narrowest supported resource scope), `CLOUDFLARE_ACCOUNT_ID`, and `MAILBRIDGE_KV_NAMESPACE_ID`. Run it on
 Ubuntu with `python3 scripts/fetch_inbound.py`; review each `.eml` and its JSON
 sidecar before manually importing. It never deletes KV values or imports messages.
 The fetcher is covered by the mocked integration test. Live namespace list and
 value reads have been verified through Wrangler, but the Python fetcher has not
 been connected to it. Before the fetcher can read production messages, create a
-Cloudflare API token with Workers KV Storage read permission limited to this
-namespace, then set the three environment variables on Ubuntu. Messages first
+Cloudflare API token with Workers KV Storage read permission, then set the three
+environment variables on Ubuntu. The namespace variable selects the target; it
+does not itself restrict the permissions granted to the token. Messages first
 appear in the private review spool; they are not imported automatically.
 
 Workers KV is used because enabling R2 required a billing setup. Free KV currently
@@ -310,8 +311,66 @@ The namespace, DNS routing, Worker, and recipient rules are active. Live KV list
 and value reads have been verified through Wrangler; the Python fetcher still needs
 a narrowly scoped API token for unattended use on Ubuntu. Plain-text and one binary
 attachment have now passed external delivery and reviewed import. Remaining work
-includes sender/spam screening and a safe remote acknowledgment flow that keeps a
-recovery copy in KV. See `PROGRESS.md`.
+includes sender/spam screening, background polling, and provisioning credentials
+for unattended API access. See `PROGRESS.md`.
+
+### Acknowledge a reviewed import
+
+After importing and receiving a Mailbridge message ID, use the fetched UUID `.eml`
+filename and that ID. Set `MAILBRIDGE_TOKEN` for the private API and the same three
+Cloudflare variables used by the fetcher. Applying an acknowledgment additionally
+requires Workers KV Storage write/edit permission. Use the narrowest resource
+scope Cloudflare supports; fetch-only operation can keep a separate read token.
+Never put either token in a command argument or source file.
+
+```sh
+python3 scripts/ack_inbound.py .runtime/inbound-review/UUID.eml --message MESSAGE_ID --dry-run
+python3 scripts/ack_inbound.py .runtime/inbound-review/UUID.eml --message MESSAGE_ID
+```
+
+Replace `UUID` with the actual fetched filename and `MESSAGE_ID` with the import's
+32-character ID. The dry run performs remote reads and verification but writes
+nothing. The applying command verifies:
+
+- The private local original is byte-for-byte identical to the original in KV.
+- The stored sender, recipient, subject, and filename match the parsed email,
+  using Cloudflare's envelope recipient.
+- The Mailbridge body and attachment are complete and match exactly, including
+  the absence of an attachment when the original had none.
+- Any existing source key and acknowledgment receipts match this import.
+
+On success it writes `processed/UUID.json` in KV and a private local
+`UUID.ack.json`. The deterministic receipt records the original key, SHA-256,
+recipient, and Mailbridge ID. The `pending/UUID.eml` recovery value and its original
+metadata stay untouched; the presence of the separate receipt means processed.
+The fetcher skips valid receipts, including when run against a fresh spool.
+A malformed receipt or authorization error stops the fetch instead of hiding mail.
+
+If the upload, acknowledgment response, or local receipt write fails, keep the raw
+email. Retry a failed new import to finish its attachment, then rerun acknowledgment
+with the returned ID. Retrying acknowledgment never creates a Mailbridge message.
+Existing receipts are reused; conflicting receipts are preserved and reported.
+For older imports without source keys, use their existing IDs directly with the
+acknowledgment command to avoid reimporting them as duplicates.
+
+Use one operator against one Mailbridge store. KV is eventually consistent, so a
+receipt may not be visible immediately at every location; this is not a distributed
+queue or lock. New imports remain retry-safe through their Mailbridge source keys.
+Both raw copies are retained indefinitely by this workflow. For disaster recovery,
+restore the local spool from backup or explicitly download `pending/UUID.eml` from
+KV; normal fetching skips processed mail. A receipt describes the verified import
+at acknowledgment time, not the health of a subsequently restored or modified store.
+
+This command does not approve a sender or scan attachments. Continue manual review
+until screening is implemented. Local integration and mocked Cloudflare HTTP tests
+cover this flow. A manual live acknowledgment used the existing Wrangler OAuth
+login through a local adapter without exporting its token. The standalone Python
+REST client still needs the configured API credential for unattended use.
+No Worker redeployment or DNS change is needed.
+
+API references: [KV writes](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/update/),
+[KV metadata](https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/metadata/methods/get/),
+and [KV consistency](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
 
 ## Trust and current limits
 

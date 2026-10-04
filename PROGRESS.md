@@ -146,7 +146,8 @@ inbound gateway rather than opening SMTP on this machine. Proposed flow:
       private review spool without deleting or importing cloud objects.
 - [x] Deploy the Worker and configure recipient routes after local validation.
 - [x] Support manual review and dry-run before importing a spooled message.
-- [ ] Add reliable KV acknowledgment after import while retaining recovery copy.
+- [x] Implement and locally test verified KV acknowledgment while retaining recovery copies.
+- [x] Validate acknowledgment against live KV using the existing Wrangler login.
 - [ ] Add a spam/authentication screening policy before automatic import.
 - [x] Make inbound imports idempotent using a SHA-256 key derived from the raw `.eml`;
       preserve the original raw message for recovery.
@@ -234,3 +235,34 @@ host remains out of scope; the local Postfix setup is for outbound relay only.
 - Prepared the completed messaging, launcher, outbound submission, and inbound
   review/import work for a local Git checkpoint. Runtime mail, credentials, and
   build output remain excluded. Automatic startup after reboot remains pending.
+
+### Inbound acknowledgment implementation: 2026-10-04
+
+- Added `scripts/ack_inbound.py` with read-only dry run and explicit application
+  against an existing imported message ID. It compares local/cloud raw bytes,
+  envelope recipient, stored metadata, body, attachment, and any source key.
+- Writes a deterministic `processed/UUID.json` receipt in KV and an atomic private
+  local `.ack.json`; never overwrites or deletes the raw archive. Fetching skips
+  valid processed receipts. Conflicts and malformed receipts stop processing.
+- Acknowledgment retries recover lost cloud responses and local receipt failures
+  without reimporting messages. Explicit existing IDs support pre-source-key mail.
+- Integration tests passed against the real C API with simulated KV: incomplete
+  attachments, altered raw/body/recipient, legacy imports, dry run, denied writes,
+  lost responses, repeated acknowledgment, local disk failure, receipt conflicts,
+  and fetching into a fresh spool. Five KV HTTP protocol tests also passed.
+- Refreshed the existing Wrangler OAuth login and verified its KV write access.
+  Used a local adapter with the acknowledgment function to dry-run, apply, and
+  read back a live receipt without exporting the OAuth token. Receipt
+  `processed/c01e981a-760c-4a54-b007-ed9e75b58df3.json` matches local
+  `.ack.json`; remote and local original `.eml` bytes remain unchanged.
+- The live check initially refused an incorrectly paired legacy message ID.
+  Byte comparisons established the correct historical mapping:
+  `c01e981a-760c-4a54-b007-ed9e75b58df3.eml` corresponds to
+  `9ebfdc5391a071a300f349f6b9cfc8e1`, while
+  `38d91940-fb30-4896-8b9a-23f557188194.eml` corresponds to
+  `29fe01c6bc6e30c52eb861ec26e38248`. Only the former was acknowledged.
+  No message was reimported or modified.
+- The standalone Python REST client still needs a dedicated Cloudflare API token
+  and account/namespace environment configuration for unattended use. Its HTTP
+  protocol is covered by mocked tests; live validation used Wrangler transport.
+- Screening and unattended polling remain outstanding. No Worker redeploy needed.

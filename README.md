@@ -125,8 +125,8 @@ Public inbound email is in progress through Cloudflare Email Routing, a Worker,
 and Workers KV; the service API will remain private. Worker source is in
 `cloudflare/inbound/`, and a tested `.eml` importer and KV review-spool fetcher
 are available. The Worker and routing are live; manual plain-text and binary
-attachment delivery have been verified. Ubuntu polling, sender screening, and safe
-Cloudflare acknowledgment remain. See the inbound section in
+attachment delivery have been verified. Verified acknowledgment with retained recovery copies is implemented and tested.
+Ubuntu polling, sender screening, and unattended API credentials remain. See the inbound section in
 [the terminal guide](docs/TERMINAL.md).
 
 ## Project tracking

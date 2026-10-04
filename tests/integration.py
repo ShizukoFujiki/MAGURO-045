@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "clients"))
 from mailbridge import Client
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from import_eml import import_message, parse_eml
-from fetch_inbound import fetch_pending
+from fetch_inbound import fetch_pending, receipt_key
+from ack_inbound import acknowledge
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = 'integration-test-token-0123456789abcdef'
@@ -166,6 +168,10 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
             def __init__(self):
                 self.gets = 0
                 self.pages = 0
+                self.receipts = {}
+                self.writes = 0
+                self.remote_raw = eml
+                self.recipient = bot.address
             def list_keys(self, *, prefix, cursor, limit):
                 self.pages += 1
                 if cursor:
@@ -176,10 +182,18 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
                                   'state': 'pending-review', 'etag': 'tag'}},
                     {'name': 'pending/not-a-message', 'metadata': {}},
                 ], 'cursor': 'next'}
-            def get_value(self, key):
+            def get_value(self, key, *, missing_ok=False):
+                if key.startswith('processed/'):
+                    assert missing_ok
+                    return self.receipts.get(key)
                 self.gets += 1
                 assert key == 'pending/01234567-89ab-cdef-0123-456789abcdef.eml'
-                return eml
+                return self.remote_raw
+            def get_metadata(self, key):
+                return {'envelopeTo': self.recipient}
+            def put_receipt(self, key, receipt):
+                self.writes += 1
+                self.receipts[receipt_key(key)] = json.dumps(receipt).encode()
         review_spool = Path(tmp) / 'review'
         fake_kv = FakeKV()
         copied = fetch_pending(fake_kv, review_spool)
@@ -188,6 +202,121 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert review_spool.stat().st_mode & 0o777 == 0o700
         assert fetch_pending(fake_kv, review_spool) == []
         assert fake_kv.gets == 1 and fake_kv.pages == 4
+        # Acknowledge only a fully verified import, preserving both originals.
+        review_path = copied[0][0]
+        ack_path = review_path.with_suffix('.ack.json')
+        api_url = f'http://127.0.0.1:{port}'
+        archive_key = 'pending/' + review_path.name
+        def ack(dry_run=False, message_id=imported):
+            return acknowledge(fake_kv, review_path, message_id, api_url, TOKEN, dry_run)
+        def refused(fragment):
+            try:
+                ack()
+                raise AssertionError('unsafe acknowledgment succeeded')
+            except ValueError as exc:
+                assert fragment in str(exc), str(exc)
+            assert not fake_kv.receipts and not ack_path.exists()
+        planned = ack(dry_run=True)
+        assert planned['message_id'] == imported
+        assert not fake_kv.receipts and not ack_path.exists()
+        fake_kv.remote_raw = eml + b'changed'
+        refused('originals differ')
+        fake_kv.remote_raw = eml
+        fake_kv.recipient = alice.address
+        refused('metadata')
+        fake_kv.recipient = bot.address
+        assert request('PUT', f'/v1/messages/{imported}/attachment', b'incomplete')[0] == 204
+        refused('attachment')
+        (data / imported / 'attachment').unlink()
+        refused('attachment')
+        assert import_message(eml_path, bot.address, api_url, TOKEN) == imported
+        stored_body = data / imported / 'body'
+        stored_body.write_bytes(b'changed')
+        refused('body')
+        stored_body.write_bytes(parsed['body'])
+        # Legacy imports have no source key; explicit IDs plus byte checks suffice.
+        metadata_path = data / imported / 'metadata'
+        metadata_bytes = metadata_path.read_bytes()
+        wrong_source = {**json.loads(metadata_bytes), 'source_key': '0' * 64}
+        metadata_path.write_text(json.dumps(wrong_source))
+        refused('source key')
+        legacy_meta = json.loads(metadata_bytes)
+        legacy_meta.pop('source_key')
+        metadata_path.write_text(json.dumps(legacy_meta))
+        assert ack(dry_run=True) == planned
+        metadata_path.write_bytes(metadata_bytes)
+        # Remote failure never creates a local success receipt.
+        with patch.object(fake_kv, 'put_receipt', side_effect=RuntimeError('HTTP 403')):
+            try:
+                ack()
+                raise AssertionError('remote failure was ignored')
+            except RuntimeError as exc:
+                assert '403' in str(exc)
+        assert not ack_path.exists() and not fake_kv.receipts
+        # Simulate accepted write with a lost response; the retry must recover.
+        real_put = fake_kv.put_receipt
+        def lost_response(key, receipt):
+            real_put(key, receipt)
+            raise RuntimeError('response lost')
+        with patch.object(fake_kv, 'put_receipt', side_effect=lost_response):
+            try:
+                ack()
+                raise AssertionError('lost response was ignored')
+            except RuntimeError as exc:
+                assert 'response lost' in str(exc)
+        assert fake_kv.writes == 1 and not ack_path.exists()
+        assert ack() == planned
+        assert ack() == planned and fake_kv.writes == 1
+        assert ack_path.stat().st_mode & 0o777 == 0o600
+        assert json.loads(ack_path.read_bytes()) == planned
+        assert review_path.read_bytes() == fake_kv.remote_raw == eml
+        assert json.loads(request('GET', '/v1/messages')[1]) == before_retry
+        # A clean polling spool skips acknowledged mail without downloading it.
+        previous_gets = fake_kv.gets
+        assert fetch_pending(fake_kv, Path(tmp) / 'fresh-review') == []
+        assert fake_kv.gets == previous_gets
+        # Local receipt loss/failure can be recovered from the remote receipt.
+        ack_path.unlink()
+        with patch('ack_inbound.save_receipt', side_effect=OSError('disk full')):
+            try:
+                ack()
+                raise AssertionError('local failure was ignored')
+            except RuntimeError as exc:
+                assert 'retry this acknowledgment' in str(exc)
+        assert not ack_path.exists() and fake_kv.writes == 1
+        assert ack() == planned and fake_kv.writes == 1
+        # Conflicting and corrupt receipts must not silently hide pending mail.
+        receipt_bytes = fake_kv.receipts[receipt_key(archive_key)]
+        conflict = {**planned, 'message_id': '0' * 32}
+        fake_kv.receipts[receipt_key(archive_key)] = json.dumps(conflict).encode()
+        try:
+            ack()
+            raise AssertionError('conflicting receipt overwritten')
+        except ValueError as exc:
+            assert 'Conflicting Cloudflare' in str(exc)
+        fake_kv.receipts[receipt_key(archive_key)] = b'{}'
+        try:
+            fetch_pending(fake_kv, Path(tmp) / 'invalid-review')
+            raise AssertionError('invalid receipt ignored')
+        except ValueError as exc:
+            assert 'Invalid acknowledgment' in str(exc)
+        fake_kv.receipts[receipt_key(archive_key)] = receipt_bytes
+        # Plain-text mail requires no attachment; even an unexpected empty file fails.
+        plain_kv = FakeKV()
+        plain_kv.remote_raw = (b'From: sender@example.net\r\nTo: codex@hymecymeyseh.fun\r\n'
+                               b'Subject: Plain test\r\n\r\nHello.\r\n')
+        plain_path = fetch_pending(plain_kv, Path(tmp) / 'plain-review')[0][0]
+        plain_id = import_message(plain_path, bot.address, api_url, TOKEN)
+        assert request('PUT', f'/v1/messages/{plain_id}/attachment', b'')[0] == 204
+        try:
+            acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
+            raise AssertionError('unexpected attachment was ignored')
+        except ValueError as exc:
+            assert 'attachment' in str(exc)
+        assert plain_kv.writes == 0
+        (data / plain_id / 'attachment').unlink()
+        acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
+        assert plain_kv.writes == 1
         assert request('POST', '/v1/messages', b'bad', extra={'X-Mailbridge-To': bot.address})[0] == 400
         assert request('POST', '/v1/messages', b'bad', extra={
             'X-Mailbridge-From': alice.address, 'X-Mailbridge-To': bot.address,
@@ -215,7 +344,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         proc = start()
         assert bot.metadata(reply)['reply_to'] == original
         assert request('GET', f'/v1/messages/{reply}/attachment') == (200, binary)
-        print('PASS: authentication, messages, binary attachments, replacement, restart persistence, malformed requests, permissions, exclusive lock, addressed mail, terminal clients, replies, MIME inbound import, private KV review spool, legacy compatibility')
+        print('PASS: authentication, messages, binary attachments, replacement, restart persistence, malformed requests, permissions, exclusive lock, addressed mail, terminal clients, replies, MIME inbound import, private KV review spool, verified acknowledgment and recovery, legacy compatibility')
     finally:
         proc.terminate()
         proc.wait(timeout=7)

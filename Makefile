@@ -8,6 +8,7 @@ build/mailbridge: src/main.c
 test: build/mailbridge
 	python3 tests/integration.py
 	python3 tests/launcher.py
+	python3 tests/kv_api.py
 clean:
 	rm -rf build
 .PHONY: all test clean

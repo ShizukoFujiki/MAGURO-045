@@ -13,12 +13,45 @@ import stat
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 
-KEY = re.compile(r'pending/([0-9a-f-]{36})\.eml\Z')
+KEY = re.compile(r'pending/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.eml\Z')
 MAX_RAW = 25 * 1024 * 1024
 DEFAULT_SPOOL = Path(__file__).resolve().parents[1] / '.runtime' / 'inbound-review'
 API = 'https://api.cloudflare.com/client/v4'
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def receipt_key(key):
+    match = KEY.fullmatch(key)
+    if not match:
+        raise ValueError('Invalid inbound archive key')
+    return f'processed/{match.group(1)}.json'
+
+
+def read_receipt(client, key):
+    raw = client.get_value(receipt_key(key), missing_ok=True)
+    if raw is None:
+        return None
+    try:
+        receipt = json.loads(raw)
+        valid = (isinstance(receipt, dict) and receipt.get('version') == 1
+                 and receipt.get('state') == 'imported' and receipt.get('key') == key
+                 and isinstance(receipt.get('source_key'), str)
+                 and re.fullmatch(r'[0-9a-f]{64}', receipt['source_key'])
+                 and isinstance(receipt.get('message_id'), str)
+                 and re.fullmatch(r'[0-9a-f]{32}', receipt['message_id'])
+                 and receipt.get('recipient') in (
+                     'codex@hymecymeyseh.fun', 'auroraixion@hymecymeyseh.fun'))
+    except (ValueError, UnicodeError):
+        valid = False
+    if not valid:
+        raise ValueError('Invalid acknowledgment receipt; archive left for review')
+    return receipt
 
 
 def prepare_spool(path):
@@ -51,6 +84,8 @@ def fetch_pending(client, spool, limit=100):
                 continue
             ident = match.group(1)
             key = item['name']
+            if read_receipt(client, key) is not None:
+                continue
             raw_path = spool / f'{ident}.eml'
             meta_path = spool / f'{ident}.json'
             if raw_path.is_symlink() or meta_path.is_symlink():
@@ -97,13 +132,19 @@ class CloudflareKV:
     def __init__(self, token, account, namespace):
         self.token = token
         self.base = f'{API}/accounts/{quote(account, safe="")}/storage/kv/namespaces/{quote(namespace, safe="")}'
+        self.http = build_opener(NoRedirect())
 
-    def request(self, url, *, expected_json=True):
-        req = Request(url, headers={'Authorization': f'Bearer {self.token}', 'Accept': 'application/json'})
+    def request(self, url, *, expected_json=True, data=None, missing_ok=False):
+        headers = {'Authorization': f'Bearer {self.token}', 'Accept': 'application/json'}
+        if data is not None:
+            headers['Content-Type'] = 'application/octet-stream'
+        req = Request(url, data=data, method='GET' if data is None else 'PUT', headers=headers)
         try:
-            with urlopen(req, timeout=30) as response:
+            with self.http.open(req, timeout=30) as response:
                 body = response.read(MAX_RAW + 1)
         except HTTPError as exc:
+            if exc.code == 404 and missing_ok:
+                return None
             # Avoid printing response bodies that could contain account details.
             raise RuntimeError(f'Cloudflare KV API returned HTTP {exc.code}') from None
         except (URLError, TimeoutError) as exc:
@@ -117,14 +158,35 @@ class CloudflareKV:
         if cursor:
             args['cursor'] = cursor
         result = self.request(f'{self.base}/keys?{urlencode(args)}')
-        if not result.get('success') or not isinstance(result.get('result'), list):
+        if not isinstance(result, dict) or not result.get('success') or not isinstance(result.get('result'), list):
             raise RuntimeError('Cloudflare KV key listing failed')
         info = result.get('result_info', {})
         return {'keys': result['result'], 'cursor': info.get('cursor')}
 
-    def get_value(self, key):
+    def get_value(self, key, *, missing_ok=False):
         url = f'{self.base}/values/{quote(key, safe="")}'
-        return self.request(url, expected_json=False)
+        return self.request(url, expected_json=False, missing_ok=missing_ok)
+
+    def get_metadata(self, key):
+        result = self.request(f'{self.base}/metadata/{quote(key, safe="")}')
+        if not isinstance(result, dict) or not result.get('success') or not isinstance(result.get('result'), dict):
+            raise RuntimeError('Cloudflare KV metadata read failed')
+        return result['result']
+
+    def put_receipt(self, key, receipt):
+        # Acknowledgment can only write a separate receipt, never the raw email.
+        result = self.request(f'{self.base}/values/{quote(receipt_key(key), safe="")}',
+                              data=(json.dumps(receipt, sort_keys=True) + '\n').encode())
+        if not isinstance(result, dict) or not result.get('success'):
+            raise RuntimeError('Cloudflare KV acknowledgment was not confirmed; retry safely')
+
+
+def configured_client():
+    names = ('CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'MAILBRIDGE_KV_NAMESPACE_ID')
+    values = [os.environ.get(name, '') for name in names]
+    if not all(values):
+        raise ValueError('Set ' + ', '.join(names))
+    return CloudflareKV(*values)
 
 
 def main():
@@ -132,13 +194,8 @@ def main():
     parser.add_argument('--spool', type=Path, default=DEFAULT_SPOOL)
     parser.add_argument('--limit', type=int, default=100)
     args = parser.parse_args()
-    token = os.environ.get('CLOUDFLARE_API_TOKEN', '')
-    account = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '')
-    namespace = os.environ.get('MAILBRIDGE_KV_NAMESPACE_ID', '')
-    if not all((token, account, namespace)):
-        parser.error('Set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, and MAILBRIDGE_KV_NAMESPACE_ID')
     try:
-        client = CloudflareKV(token, account, namespace)
+        client = configured_client()
         for path, metadata in fetch_pending(client, args.spool, args.limit):
             sender = metadata['kv_metadata'].get('envelopeFrom', 'unknown')
             print(f'Saved pending review: {path} ({metadata["size"]} bytes; sender {sender})')
