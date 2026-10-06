@@ -8,6 +8,9 @@ HTTP API written in C, not an SMTP server. It has no external library dependenci
 [Terminal mail quick start](docs/TERMINAL.md) for Windows and agent
 inboxes, composing, replies, and file downloads. The client requires Python 3.9+.
 
+For shared Ubuntu user access, inbox search, and inspecting any mailbox, see
+[Shared Ubuntu mailboxes](docs/LOCAL_USERS.md). Administrator installation is required.
+
 ## Recommended startup
 
 On Ubuntu: `bash start-mailbridge.sh`. On Windows, place

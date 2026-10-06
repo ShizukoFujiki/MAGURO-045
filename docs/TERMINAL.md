@@ -58,6 +58,11 @@ Ubuntu launcher integration tests pass, including restart reuse and duplicate
 starts. The Windows Python client round trip was verified on 2026-10-06; see RECONNECT.md.
 PowerShell launcher verification is tracked separately.
 
+## Ubuntu user access and search
+
+See [Shared Ubuntu mailboxes](LOCAL_USERS.md) for the system client installer,
+`--mailbox` selection, inbox search, and shared-token access for local accounts.
+
 ## Manual setup (alternative)
 
 ## 1. Start or update the Linux service

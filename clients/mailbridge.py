@@ -71,7 +71,7 @@ class Client:
                 raise
             return dict(from_legacy=True, subject='', created=0, filename='', reply_to='', **{'from': '', 'to': ''})
 
-    def listing(self, folder):
+    def listing(self, folder, query=None):
         rows = []
         for mid in json.loads(self.request('GET', 'messages')):
             meta = self.metadata(mid)
@@ -79,6 +79,12 @@ class Client:
                 continue
             if folder == 'sent' and meta['from'] != self.address:
                 continue
+            if query is not None:
+                body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
+                fields = [meta['from'], meta['to'], urllib.parse.unquote(meta['subject']),
+                          urllib.parse.unquote(meta.get('filename', '')), body]
+                if query.casefold() not in '\n'.join(fields).casefold():
+                    continue
             rows.append({'id': mid, **meta})
         rows.sort(key=lambda r: (r['created'], r['id']), reverse=True)
         self.rows = rows
@@ -208,6 +214,7 @@ class Client:
 def parser():
     p = argparse.ArgumentParser(description='Private terminal mail; no Internet SMTP delivery')
     p.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    p.add_argument('--mailbox', help='Use this mailbox for this command/session (shared access)')
     sub = p.add_subparsers(dest='command', required=True)
     init = sub.add_parser('init', help='Save connection settings (never the token)')
     init.add_argument('--address', required=True)
@@ -215,6 +222,9 @@ def parser():
     init.add_argument('--ssh', default='', help='SSH destination or alias; optional')
     for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'all']:
         sub.add_parser(cmd)
+    search = sub.add_parser('search', help='Search mailbox addresses, subject, filename and body')
+    search.add_argument('query', nargs='+')
+    search.add_argument('--folder', choices=['inbox', 'sent', 'all'], default='inbox')
     send = sub.add_parser('send')
     send.add_argument('to'); send.add_argument('--subject', required=True)
     send.add_argument('--body', required=True); send.add_argument('--file')
@@ -234,6 +244,8 @@ def execute(client, args):
     cmd = args.command
     if cmd in ('inbox', 'sent', 'all'):
         client.listing(cmd)
+    elif cmd == 'search':
+        client.listing(args.folder, ' '.join(args.query))
     elif cmd == 'health':
         print(client.request('GET', 'health').decode())
     elif cmd == 'delivery-status':
@@ -256,7 +268,8 @@ def execute(client, args):
 
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
-    print('Commands: inbox, sent, all, read NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    client.listing('inbox')
+    print('Commands: inbox, search WORDS, sent, all, read NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()
@@ -310,6 +323,8 @@ def main():
         print('Settings saved to ' + str(args.config))
         return
     config = json.loads(args.config.read_text(encoding='utf-8-sig'))
+    if args.mailbox:
+        config['address'] = valid_address(args.mailbox)
     if args.command == 'connect':
         dest = config.get('ssh', '')
         if not dest or dest.startswith('-') or any(c.isspace() for c in dest):

@@ -119,6 +119,12 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
             assert bot.metadata(reply)['reply_to'] == original
             assert alice.listing('inbox')[0]['id'] == reply
             assert alice.listing('sent')[0]['id'] == original
+            assert bot.listing('inbox', 'RÉSUMÉ')[0]['id'] == original
+            assert bot.listing('inbox', 'PLEASE REVIEW')[0]['id'] == original
+            assert bot.listing('inbox', 'document ü.bin')[0]['id'] == original
+            assert bot.resolve('1') == original
+            assert alice.listing('inbox', 'Please review') == []
+            assert bot.listing('inbox', 'missing search phrase') == []
             downloaded = Path(tmp) / 'received.bin'
             alice.download(reply, downloaded)
             assert downloaded.read_bytes() == binary
@@ -376,6 +382,12 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert cli.returncode == 0, cli.stderr
         assert 'Reviewed. Here is the result.' in cli.stdout
         assert 'Re: Résumé "draft"' in cli.stdout
+        searched = subprocess.run(command + ['--mailbox', bot.address, 'search', 'PLEASE REVIEW'],
+                                  text=True, capture_output=True,
+                                  env={**os.environ, 'MAILBRIDGE_TOKEN': TOKEN}, timeout=15)
+        assert searched.returncode == 0, searched.stderr
+        assert original in searched.stdout and reply not in searched.stdout
+        assert json.loads(cfg.read_text(encoding='utf-8-sig'))['address'] == alice.address
         # Metadata survives a server restart alongside the attachment.
         proc.terminate()
         proc.wait(timeout=7)
@@ -383,7 +395,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         proc = start()
         assert bot.metadata(reply)['reply_to'] == original
         assert request('GET', f'/v1/messages/{reply}/attachment') == (200, binary)
-        print('PASS: authentication, messages, binary attachments, replacement, restart persistence, malformed requests, permissions, exclusive lock, addressed mail, terminal clients, replies, MIME inbound import, private KV review spool, verified acknowledgment and recovery, legacy compatibility')
+        print('PASS: inbox search, authentication, messages, binary attachments, replacement, restart persistence, malformed requests, permissions, exclusive lock, addressed mail, terminal clients, replies, MIME inbound import, private KV review spool, verified acknowledgment and recovery, legacy compatibility')
     finally:
         proc.terminate()
         proc.wait(timeout=7)

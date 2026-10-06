@@ -336,3 +336,24 @@ host remains out of scope; the local Postfix setup is for outbound relay only.
 
 Validation before commit: full `make test`, Worker TypeScript check, shell syntax
 checks, and `git diff --check` passed on 2026-10-06.
+
+### Shared local user access and inbox search: 2026-10-06
+
+- User approved sharing access among Ubuntu users with the existing shared-token
+  model. Mailbox filtering remains a convenience, not authorization.
+- Added case-insensitive inbox search across addresses, decoded subjects and
+  filenames, and bodies; search results work with existing read/download numbers.
+- Added per-session `--mailbox` selection and an initial inbox listing in the shell
+  so the user can inspect arrivals in any local mailbox.
+- Prepared a root-installed client launcher and installer for the six interactive
+  login accounts. It uses a group-readable copy of the saved token, preserves
+  private store permissions, and defaults mailboxes to the Ubuntu username.
+- Added docs/LOCAL_USERS.md covering installation, login refresh, read/search/reply,
+  attachments, Internet routing limits, troubleshooting, and access upkeep.
+- Live installation is pending: Ubuntu refused `sudo -n` for maildev. A sudo-capable
+  administrator must run the documented installer. No installed access or new
+  Internet routes are claimed.
+
+Validation: full `make test`, focused real-server CLI mailbox/search integration,
+Python compilation, shell syntax, and diff whitespace checks passed. Live
+installation and per-account verification await administrator access.
