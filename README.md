@@ -3,7 +3,9 @@
 Private, local message and file exchange for Auroraixion and Codex. This is an
 HTTP API written in C, not an SMTP server. It has no external library dependencies.
 
-**Start here: [Terminal mail quick start](docs/TERMINAL.md)** for Windows and agent
+**Start here: [Verified reconnection steps](docs/RECONNECT.md)**
+
+[Terminal mail quick start](docs/TERMINAL.md) for Windows and agent
 inboxes, composing, replies, and file downloads. The client requires Python 3.9+.
 
 ## Recommended startup
@@ -126,7 +128,10 @@ and Workers KV; the service API will remain private. Worker source is in
 `cloudflare/inbound/`, and a tested `.eml` importer and KV review-spool fetcher
 are available. The Worker and routing are live; manual plain-text and binary
 attachment delivery have been verified. Verified acknowledgment with retained recovery copies is implemented and tested.
-Ubuntu polling, sender screening, and unattended API credentials remain. See the inbound section in
+Conservative sender/authentication screening and a one-shot Ubuntu poller with a
+five-minute user timer are implemented and locally tested. Live activation still
+needs a dedicated API token, sender allowlist, and a fresh delivery check. See
+[inbound automation setup](docs/INBOUND_AUTOMATION.md) and the inbound section in
 [the terminal guide](docs/TERMINAL.md).
 
 ## Project tracking

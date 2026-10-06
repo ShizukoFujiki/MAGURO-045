@@ -46,6 +46,7 @@ def read_receipt(client, key):
                  and isinstance(receipt.get('message_id'), str)
                  and re.fullmatch(r'[0-9a-f]{32}', receipt['message_id'])
                  and receipt.get('recipient') in (
+                     'maildev@hymecymeyseh.fun',
                      'codex@hymecymeyseh.fun', 'auroraixion@hymecymeyseh.fun'))
     except (ValueError, UnicodeError):
         valid = False

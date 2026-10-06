@@ -1,5 +1,7 @@
 # Terminal mail quick start
 
+For the Windows workflow verified on 2026-10-06, see [Reconnect to private Mailbridge](RECONNECT.md).
+
 Mailbridge stores messages privately. Addresses are internal routing labels unless
 you explicitly request Internet delivery through the server's local Postfix queue.
 
@@ -53,8 +55,8 @@ tunnel is reused and left open. To replace a saved incorrect token, append
 `-LocalPort 8788` can avoid a local port conflict; `-ServerPort` defaults to 8787.
 
 Ubuntu launcher integration tests pass, including restart reuse and duplicate
-starts. The Windows launcher still requires testing on Windows; PowerShell is not
-available in the Linux development environment.
+starts. The Windows Python client round trip was verified on 2026-10-06; see RECONNECT.md.
+PowerShell launcher verification is tracked separately.
 
 ## Manual setup (alternative)
 
@@ -137,7 +139,7 @@ compose
 `compose` prompts for:
 
 ```text
-To: codex@hymecymeyseh.fun
+To: maildev@hymecymeyseh.fun
 Subject: Please summarize this document
 Message (a single dot on its own line finishes):
 Please read the attachment and send a short summary back to me.
@@ -170,7 +172,7 @@ in the inbox is the original label; replacing the attachment does not change it.
 In another Linux terminal, configure a separate client identity:
 
 ```sh
-python3 clients/mailbridge.py init --address codex@hymecymeyseh.fun
+python3 clients/mailbridge.py init --address maildev@hymecymeyseh.fun
 python3 clients/mailbridge.py shell
 ```
 
@@ -229,27 +231,32 @@ The reviewed setup helper is `scripts/configure-postfix-relay.sh`. It installs
 Postfix and SASL support, limits SMTP listening to loopback, requires TLS to the
 relay, and asks for SMTP credentials without putting them in shell history. It
 refuses to overwrite an existing Postfix installation. The suggested relay is
-Brevo at `smtp-relay.brevo.com:587`; the host can be changed at the prompt. Brevo
-documents a free plan with 300 sends per day and transactional email support, and
-requires the sender domain to be authenticated. The script has not been run; no
-packages or system settings have been changed.
+SMTP2GO at `mail.smtp2go.com:587`; the host can be changed at the prompt.
+The selected outbound sender for Codex is `maildev@hymecymeyseh.fun`.
 
-Before running it, create a Brevo account, authenticate `hymecymeyseh.fun`, add
-the exact DNS records Brevo gives you, verify `codex@hymecymeyseh.fun` as a sender,
-and copy the SMTP login and SMTP key from Brevo's SMTP settings. Keep the existing
-Cloudflare Email Routing MX records. The domain already has a root SPF record for
-Cloudflare; if Brevo asks for SPF, update/merge the existing record instead of
-adding a second SPF record. Do not share the SMTP key in chat. For SSH from Windows,
-Windows Terminal's Ctrl+Shift+V is more reliable than the legacy PowerShell
-console; the setup prompt hides the key as you type or paste it.
+Before running the helper:
 
-The script has not been run. Review the exact DNS changes from Brevo and the
-system changes in the script before using it on Ubuntu.
+1. Create an SMTP2GO account and verify your account email.
+2. In **Sending > Verified Senders > Sender domains**, add `hymecymeyseh.fun`.
+3. Add the exact CNAME records shown by SMTP2GO to Cloudflare DNS, using
+   DNS-only records, then verify the domain in SMTP2GO. Preserve existing
+   Cloudflare Email Routing MX and SPF records; SMTP2GO's sender-domain CNAME
+   setup handles its own SPF and DKIM configuration.
+4. In **Sending > SMTP Users**, create credentials for Mailbridge. These are
+   SMTP credentials, not the dashboard password or an API key. Enter the
+   SMTP password only in the hidden prompt on the Ubuntu server, never in chat.
+
+Official references: [Postfix setup](https://www.smtp2go.com/setupguide/postfix/)
+and [verified senders](https://support.smtp2go.com/hc/en-gb/articles/115004408567-Verified-Senders).
+
+The script has not been run; no packages, DNS records, or system settings have
+been changed. The deployed inbound route now accepts `maildev@hymecymeyseh.fun`.
+Archived messages for the former codex address remain supported for recovery.
 
 ## Public inbound email (in progress)
 
 The selected low-cost direction is Cloudflare Email Routing + a Worker + Workers KV for
-`codex@hymecymeyseh.fun` and `auroraixion@hymecymeyseh.fun`. The Ubuntu machine
+`maildev@hymecymeyseh.fun` and `auroraixion@hymecymeyseh.fun`. The Ubuntu machine
 stays private: the Worker source in `cloudflare/inbound/` saves the original
 message in KV, and `scripts/fetch_inbound.py` copies pending values into a
 private review spool. The namespace exists, Email Routing is enabled, and the
@@ -276,7 +283,7 @@ MIME and one attachment, and posts them through the private API. To inspect a
 message without importing it:
 
 ```sh
-python3 scripts/import_eml.py incoming.eml --to codex@hymecymeyseh.fun --dry-run
+python3 scripts/import_eml.py incoming.eml --to maildev@hymecymeyseh.fun --dry-run
 ```
 
 To import, keep the SSH tunnel open, set `MAILBRIDGE_TOKEN` in the importer
@@ -389,4 +396,12 @@ startup are not implemented.
 `make test` exercises the actual C server and Python client for a two-way addressed
 exchange, Unicode text, binary attachments, replies, inbox/sent filtering, legacy
 messages, download overwrite protection, CLI interaction, and restart persistence.
-The PowerShell wrapper and real Windows SSH flow still require Windows verification.
+The Windows Python client and real SSH round trip were verified on 2026-10-06.
+See RECONNECT.md for the successful connection and token retrieval steps.
+
+### Automatic inbound polling
+
+The optional poller and five-minute user timer are now implemented. See
+[Automatic inbound email](INBOUND_AUTOMATION.md) for the conservative screening
+policy, private credential setup, preview, live verification, and timer activation.
+The timer has not been installed or enabled. All attachments remain manual review.

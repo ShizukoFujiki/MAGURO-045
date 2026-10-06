@@ -1,0 +1,12 @@
+[Unit]
+Description=Fetch, screen and import Mailbridge inbound email
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/maildev/projects/mailbridge-c
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-c/scripts/poll_inbound.py
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=240

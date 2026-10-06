@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll Mailbridge inbound email every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+Unit=mailbridge-inbound.service
+
+[Install]
+WantedBy=timers.target

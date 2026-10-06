@@ -1,0 +1,8 @@
+{
+  "cloudflare_account_id": "REPLACE_WITH_ACCOUNT_ID",
+  "kv_namespace_id": "855719b72f2047a8befe5592d3cb05c7",
+  "cloudflare_token_file": "/home/maildev/projects/mailbridge-c/.runtime/cloudflare-inbound.token",
+  "mailbridge_token_file": "/home/maildev/projects/mailbridge-c/.runtime/server.token",
+  "allowed_senders": [],
+  "not_before": "REPLACE_WITH_ACTIVATION_TIME_IN_UTC"
+}

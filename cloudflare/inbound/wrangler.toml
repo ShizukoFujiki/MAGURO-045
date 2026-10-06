@@ -5,7 +5,7 @@ compatibility_date = "2026-09-28"
 # These addresses create Worker routes when deployed. Do not publish DNS/MX
 # changes until the route and quarantine/import policy have been reviewed.
 addresses = [
-  "codex@hymecymeyseh.fun",
+  "maildev@hymecymeyseh.fun",
   "auroraixion@hymecymeyseh.fun",
 ]
 

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Fetch and screen inbound email; import eligible text mail and verify acknowledgment.
+
+Run once per timer tick. Raw archives are retained. Email content is never executed.
+"""
+import argparse
+from datetime import datetime, timezone
+from email import policy
+from email.parser import BytesParser
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+from ack_inbound import acknowledge, private_bytes, save_receipt
+from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
+from import_eml import ADDRESS, LIMIT, import_message, parse_eml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError('Expected an ISO timestamp with timezone')
+    result = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if result.tzinfo is None:
+        raise ValueError('Timestamp must include timezone')
+    return result
+
+
+def screen(raw, metadata, senders, not_before):
+    """Only for bytes fetched from our trusted Cloudflare archive, never arbitrary EML.
+
+    Trust the gateway's unique mx.cloudflare.net result, not another hop's result.
+    Ambiguous/unsupported authentication syntax fails closed to manual review.
+    """
+    try:
+        if len(raw) > LIMIT:
+            return 'message-too-large'
+        if timestamp(metadata.get('receivedAt')) < not_before:
+            return 'historical-message-review'
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        if any(part.defects for part in message.walk()):
+            return 'malformed-mime'
+        from_headers = message.get_all('From', [])
+        if len(from_headers) != 1 or from_headers[0].defects or len(from_headers[0].addresses) != 1:
+            return 'ambiguous-sender'
+        sender = from_headers[0].addresses[0].addr_spec.lower()
+        if sender not in senders or metadata.get('envelopeFrom', '').lower() != sender:
+            return 'sender-not-allowed'
+        # Cloudflare prepends its Received trace and Authentication-Results. Reject
+        # duplicate gateway results, including injected lookalikes, rather than
+        # searching for any passing result in a sender-controlled header chain.
+        received = str(message.get('Received', ''))
+        if not re.search(r'\bby cloudflare-email\.(?:net|com|org)\s+\(cloudflare\)', received):
+            return 'missing-gateway-trace'
+        results = [str(v) for v in message.get_all('Authentication-Results', [])]
+        gateway = [v for v in results if v.split(';', 1)[0].strip().lower() == 'mx.cloudflare.net']
+        if len(gateway) != 1:
+            return 'missing-or-ambiguous-authentication'
+        auth = gateway[0].lower()
+        # Strip simple comments before parsing; nested/unfinished comments are held.
+        auth = re.sub(r'\([^()]*\)', '', auth)
+        if '(' in auth or ')' in auth:
+            return 'unsupported-authentication'
+        clauses = [x.strip() for x in auth.split(';')[1:]]
+        domain = sender.rsplit('@', 1)[1]
+        def passes(method, prop, expected):
+            relevant = [c for c in clauses if re.match(rf'{method}\s*=', c)]
+            if method == 'spf':
+                relevant = [c for c in relevant if re.search(r'\bsmtp\.mailfrom\s*=', c)]
+            if len(relevant) != 1:
+                return False
+            clause = relevant[0]
+            values = re.findall(rf'(?:^|\s){re.escape(prop)}\s*=\s*([^\s]+)', clause)
+            return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
+        if not (passes('dkim', 'header.d', domain) and passes('dmarc', 'header.from', domain)
+                and passes('spf', 'smtp.mailfrom', sender)):
+            return 'authentication-not-passing-or-aligned'
+        scores = message.get_all('X-CF-SpamH-Score', [])
+        if len(scores) != 1 or not re.fullmatch(r'[01]', str(scores[0]).strip()):
+            return 'spam-score-missing-or-needs-review'
+        for part in message.walk():
+            if part.get_filename() is not None or part.get_content_disposition() == 'attachment':
+                return 'attachment-review'
+            if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
+                return 'unsupported-content-review'
+        parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
+        if not parsed['body'].strip():
+            return 'no-plain-text-body'
+        return 'eligible'
+    except (ValueError, TypeError, AttributeError, IndexError, UnicodeError):
+        return 'malformed-message-or-metadata'
+
+
+def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100):
+    prepare_spool(spool)
+    lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0}
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another inbound poll is already running') from None
+        fetch_pending(client, spool, limit)
+        for path in sorted(spool.glob('*.eml')):
+            key = 'pending/' + path.name
+            if not KEY.fullmatch(key):
+                continue
+            try:
+                raw = private_bytes(path, MAX_RAW)
+                digest = hashlib.sha256(raw).hexdigest()
+                receipt = read_receipt(client, key)
+                if receipt is not None:
+                    if receipt['source_key'] != digest:
+                        raise ValueError('Archived raw differs from acknowledgment')
+                    # Reconstruct a missing local receipt only after full verification.
+                    if not path.with_suffix('.ack.json').exists() and not dry_run:
+                        acknowledge(client, path, receipt['message_id'], url, token)
+                    counts['processed'] += 1
+                    continue
+                if path.with_suffix('.ack.json').exists():
+                    # KV can briefly return a stale absence after a successful write.
+                    local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
+                    acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
+                    counts['processed'] += 1
+                    continue
+                # Sidecars and list metadata are not authorization. Re-read from KV
+                # and compare the original before any import, not just before ack.
+                metadata = client.get_metadata(key)
+                if client.get_value(key) != raw:
+                    raise ValueError('Local and cloud originals differ')
+                reason = screen(raw, metadata, senders, not_before)
+                decision = {'version': 1, 'source_key': digest, 'reason': reason,
+                            'checked_at': datetime.now(timezone.utc).isoformat()}
+                save_receipt(path.with_suffix('.screen.json'), decision)
+                if reason != 'eligible':
+                    counts['held'] += 1
+                    continue
+                counts['eligible'] += 1
+                if not dry_run:
+                    mid = import_message(path, metadata['envelopeTo'], url, token)
+                    acknowledge(client, path, mid, url, token)
+                    counts['imported'] += 1
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                # Do not log attacker-controlled subjects, addresses, content or secrets.
+                print(f'Error processing {path.name}; retained for retry/review', file=sys.stderr)
+                counts['errors'] += 1
+        return counts
+    finally:
+        os.close(lock)
+
+
+def load_config(path):
+    config = json.loads(private_bytes(path, 65536))
+    senders = config.get('allowed_senders')
+    if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
+        raise ValueError('allowed_senders must be a list of lowercase email addresses')
+    timestamp(config.get('not_before'))
+    for name in ('cloudflare_account_id', 'kv_namespace_id'):
+        if not re.fullmatch(r'[0-9a-f]{32}', config.get(name, '')):
+            raise ValueError('Configure ' + name)
+    for name in ('cloudflare_token_file', 'mailbridge_token_file'):
+        if not Path(config.get(name, '')).is_absolute():
+            raise ValueError(name + ' must be an absolute path')
+    return config
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=ROOT / '.runtime/inbound.json')
+    parser.add_argument('--spool', type=Path, default=DEFAULT_SPOOL)
+    parser.add_argument('--url', default='http://127.0.0.1:8787')
+    parser.add_argument('--dry-run', action='store_true', help='Fetch and save screening decisions, without importing or acknowledging')
+    parser.add_argument('--check-config', action='store_true')
+    args = parser.parse_args()
+    os.umask(0o077)
+    config = load_config(args.config)
+    cloud_token = private_bytes(Path(config['cloudflare_token_file']), 4096).decode('ascii').strip()
+    token = private_bytes(Path(config['mailbridge_token_file']), 256 + 1).decode('ascii').strip()
+    if not cloud_token or not token:
+        raise ValueError('Credential files must not be empty')
+    if args.check_config:
+        print('Configuration and private credential files are readable; remote access not tested.')
+        return
+    client = CloudflareKV(cloud_token, config['cloudflare_account_id'], config['kv_namespace_id'])
+    result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
+                       args.url, token, dry_run=args.dry_run)
+    print(json.dumps(result, sort_keys=True))
+    if result['errors']:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f'Inbound poll failed ({type(exc).__name__}); check config, credentials and service availability.', file=sys.stderr)
+        raise SystemExit(1)

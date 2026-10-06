@@ -1,6 +1,6 @@
 # Project progress
 
-Updated: 2026-10-04
+Updated: 2026-10-06
 
 ## Objective
 
@@ -103,7 +103,7 @@ remains the message store.
 - [ ] Configure a verified sender identity on hymecymeyseh.fun.
 - [ ] Publish provider-required SPF/DKIM records and a DMARC policy after review.
 - [x] Determine that direct delivery is unsuitable and choose an authenticated
-      relay direction; Brevo Free is the current low-cost candidate.
+      relay direction; SMTP2GO is now the selected provider.
 - [ ] Create/verify the relay account, authenticate the sender domain, and configure Postfix.
 - [ ] Add delivery result, retry/bounce handling, and prevent duplicate sends.
 - [ ] Verify delivery to Gmail, AOL, and Outlook test mailboxes.
@@ -118,7 +118,7 @@ uses a dynamic Optimum PTR. At that time the domain had no root MX/SPF TXT or
 `_dmarc` TXT answer. Cloudflare Email Routing has since added root MX, SPF, and
 DKIM records for inbound routing. Direct Internet delivery is not appropriate for
 this host; use an authenticated SMTP relay upstream of Postfix.
-`scripts/configure-postfix-relay.sh` is prepared with Brevo SMTP as its suggested
+`scripts/configure-postfix-relay.sh` is prepared with SMTP2GO SMTP as its selected
 default, but has not been run. The user must create/verify the provider account,
 authenticate the sender domain, and obtain the SMTP credentials. The root SPF
 record already added for Cloudflare Email Routing must be preserved and merged if
@@ -148,13 +148,16 @@ inbound gateway rather than opening SMTP on this machine. Proposed flow:
 - [x] Support manual review and dry-run before importing a spooled message.
 - [x] Implement and locally test verified KV acknowledgment while retaining recovery copies.
 - [x] Validate acknowledgment against live KV using the existing Wrangler login.
-- [ ] Add a spam/authentication screening policy before automatic import.
+- [x] Add a conservative spam/authentication screening policy before automatic import.
 - [x] Make inbound imports idempotent using a SHA-256 key derived from the raw `.eml`;
       preserve the original raw message for recovery.
 - [x] Add Cloudflare Email Routing MX/SPF/DKIM records after reviewing the exact records.
 - [x] Verify plain-text delivery from Proton to the codex inbox and import it.
 - [x] Test external attachment delivery through review and Mailbridge import.
-- [ ] Define spam/malware screening before unattended import.
+- [x] Define initial unattended admission policy: approved authenticated senders,
+      conservative spam header checks, and manual review for every attachment.
+- [ ] Configure dedicated API credentials and sender allowlist; verify a fresh
+      live automatic import, then activate the prepared user timer.
 
 The first inbound direction is Cloudflare Email Routing, a Worker, and Workers KV.
 R2 was unavailable without enabling its billing setup, so KV is used within its
@@ -266,3 +269,70 @@ host remains out of scope; the local Postfix setup is for outbound relay only.
   and account/namespace environment configuration for unattended use. Its HTTP
   protocol is covered by mocked tests; live validation used Wrangler transport.
 - Screening and unattended polling remain outstanding. No Worker redeploy needed.
+
+### Inbound automation implementation: 2026-10-04
+
+- Added `scripts/poll_inbound.py`: fetch, compare cloud/local originals, screen,
+  import using existing source keys, and verify acknowledgment with retained raw
+  recovery copies. A spool lock prevents overlapping runs. Per-message failures
+  are counted and retried without stopping screening of the other local messages.
+- Admission requires an explicitly allowed sender matching the envelope, unique
+  Cloudflare authentication results with exact SPF/DKIM/DMARC alignment, a low
+  spam header value, and a plain-text body. Attachments and uncertain messages
+  remain in review with a private screening record. No malware scanner or agent
+  wake-up has been added. Gateway header provenance depends on the trusted Worker
+  archive; this is not independent cryptographic verification.
+- A configured activation timestamp keeps historical imports without source keys
+  out of automatic import. Empty sender allowlists hold all mail.
+- Added example private configuration, five-minute user systemd timer/service
+  files, and `docs/INBOUND_AUTOMATION.md`. Units were validated with
+  `systemd-analyze --user verify`; not installed or enabled.
+- `make test` passed, including real C API polling, dry-run, acknowledgment failure
+  after successful import, retry without duplication, missing local receipt
+  recovery, tampered raw protection, and authentication/attachment screening.
+- Live automation remains pending: dedicated Cloudflare API token/account
+  configuration and exact approved sender addresses are not provided yet. No
+  live messages were imported or acknowledged during this implementation; no
+  Worker deployment or system configuration changes were made.
+
+### Outbound relay selection: 2026-10-04
+
+- User selected SMTP2GO. Updated the setup helper default to
+  `mail.smtp2go.com:587` and documented sender-domain and SMTP-user setup.
+- Codex's intended sender address is `maildev@hymecymeyseh.fun`, replacing
+  `codex@hymecymeyseh.fun`. Existing live inbound routes and stored mailbox
+  addresses have not yet been migrated.
+- Account creation, domain verification, private SMTP credentials, Postfix
+  installation and live delivery validation remain pending. No email was sent.
+- Relay helper shell syntax check passed.
+
+### Maildev inbound address activation: 2026-10-04
+
+- Replaced the deployed `codex@hymecymeyseh.fun` routing address and Worker
+  admission entry with `maildev@hymecymeyseh.fun`; auroraixion routing is unchanged.
+- Deployed Worker version `630ccb5d-7d66-4261-a3fe-e1510914392b` and applied the
+  reviewed route replacement through Wrangler's interactive confirmation.
+- Import and acknowledgment receipt validation now accept maildev, while retaining
+  legacy codex support for already archived messages. Stored historical mail was
+  not rewritten. Client address validation examples now use maildev.
+- Worker type check, deployment dry run, full `make test`, and a maildev parser
+  smoke check passed. The first SMTP2GO signup confirmation was requested before
+  the new route existed; a resend and actual receipt verification remain needed.
+
+### Private Windows round trip verified: 2026-10-06
+
+- User connected from Windows, sent a private test to maildev, and confirmed
+  reading the reply in the auroraixion inbox. Private two-way messaging is verified.
+- Diagnosed SSH timeout to the saved address separately from authentication.
+  Verified Ubuntu SSH and Mailbridge listeners and the live saved-token health check.
+- Resolved Windows authentication using secure SSH token retrieval and a client-only
+  environment override; no token was placed in email, documentation, or Git.
+- Added docs/RECONNECT.md with repeatable startup, tunnel, inbox and troubleshooting
+  steps. Commands are emailed for easier Windows copy/paste.
+- Postfix is active; user confirmed receiving emailed instructions at AOL. This
+  confirms that delivery path, not delivery to every external provider.
+- Unattended inbound polling remains a separate, unactivated milestone. This
+  private round trip does not validate or enable the timer.
+
+Validation before commit: full `make test`, Worker TypeScript check, shell syntax
+checks, and `git diff --check` passed on 2026-10-06.

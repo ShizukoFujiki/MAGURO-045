@@ -28,7 +28,7 @@ def safe(text):
 def valid_address(value):
     value = value.lower()
     if len(value) > 254 or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9._\-]+', value):
-        raise ValueError('Use an address such as codex@hymecymeyseh.fun')
+        raise ValueError('Use an address such as maildev@hymecymeyseh.fun')
     return value
 
 

@@ -3,7 +3,7 @@ interface Env {
 }
 
 const allowedRecipients = new Set([
-  "codex@hymecymeyseh.fun",
+  "maildev@hymecymeyseh.fun",
   "auroraixion@hymecymeyseh.fun",
 ]);
 

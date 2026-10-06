@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from import_eml import import_message, parse_eml
 from fetch_inbound import fetch_pending, receipt_key
 from ack_inbound import acknowledge
+from poll_inbound import poll_once
+from inbound_poll import RAW as POLL_RAW, META as POLL_META, SINCE, SENDERS
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -317,6 +319,43 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         (data / plain_id / 'attachment').unlink()
         acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
         assert plain_kv.writes == 1
+        # Automatic polling uses the real API: screening, dry-run, interrupted
+        # acknowledgment, retry without duplication, and local receipt recovery.
+        poll_kv = FakeKV()
+        poll_kv.remote_raw = POLL_RAW
+        poll_kv.get_metadata = lambda key: dict(POLL_META)
+        poll_spool = Path(tmp) / 'poll-review'
+        def poll(dry_run=False):
+            return poll_once(poll_kv, poll_spool, SENDERS, SINCE, api_url, TOKEN,
+                             dry_run=dry_run)
+        before_poll = request('GET', '/v1/messages')[1]
+        assert poll(True)['eligible'] == 1
+        assert request('GET', '/v1/messages')[1] == before_poll
+        assert poll_kv.writes == 0
+        with patch.object(poll_kv, 'put_receipt', side_effect=RuntimeError('denied')):
+            assert poll()['errors'] == 1
+        after_import = request('GET', '/v1/messages')[1]
+        assert after_import != before_poll
+        assert poll()['imported'] == 1
+        assert request('GET', '/v1/messages')[1] == after_import
+        assert poll()['processed'] == 1
+        poll_path = poll_spool / '01234567-89ab-cdef-0123-456789abcdef.eml'
+        poll_path.with_suffix('.ack.json').unlink()
+        assert poll()['processed'] == 1
+        assert poll_path.with_suffix('.ack.json').exists()
+        assert poll_kv.writes == 1
+        # Altered local mail and unauthenticated mail never reach the inbox.
+        held_kv = FakeKV()
+        held_kv.remote_raw = POLL_RAW.replace(b'dkim=pass', b'dkim=fail')
+        held_kv.get_metadata = lambda key: dict(POLL_META)
+        held_spool = Path(tmp) / 'held-review'
+        assert poll_once(held_kv, held_spool, SENDERS, SINCE, api_url, TOKEN)['held'] == 1
+        assert request('GET', '/v1/messages')[1] == after_import
+        assert held_kv.writes == 0
+        held_path = next(held_spool.glob('*.eml'))
+        held_path.write_bytes(POLL_RAW)
+        assert poll_once(held_kv, held_spool, SENDERS, SINCE, api_url, TOKEN)['errors'] == 1
+        assert request('GET', '/v1/messages')[1] == after_import
         assert request('POST', '/v1/messages', b'bad', extra={'X-Mailbridge-To': bot.address})[0] == 400
         assert request('POST', '/v1/messages', b'bad', extra={
             'X-Mailbridge-From': alice.address, 'X-Mailbridge-To': bot.address,

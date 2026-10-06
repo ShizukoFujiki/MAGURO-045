@@ -18,14 +18,14 @@ if command -v postfix >/dev/null 2>&1 || [[ -e /etc/postfix/main.cf ]]; then
 fi
 
 default_domain='hymecymeyseh.fun'
-default_relay_host='smtp-relay.brevo.com'
+default_relay_host='mail.smtp2go.com'
 read -r -p 'Verified sender domain [hymecymeyseh.fun]: ' mail_domain
 mail_domain=${mail_domain:-$default_domain}
 if [[ ! $mail_domain =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ || $mail_domain != *.* || $mail_domain == *..* ]]; then
   echo "Enter a valid domain name." >&2
   exit 1
 fi
-read -r -p 'Authenticated SMTP relay hostname [smtp-relay.brevo.com]: ' relay_host
+read -r -p 'Authenticated SMTP relay hostname [mail.smtp2go.com]: ' relay_host
 relay_host=${relay_host:-$default_relay_host}
 if [[ ! $relay_host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ || $relay_host == *..* ]]; then
   echo "Enter a relay hostname (without brackets or port)." >&2
@@ -37,9 +37,9 @@ if [[ ! $relay_port =~ ^[0-9]{1,5}$ ]] || (( relay_port < 1 || relay_port > 6553
   echo "Enter a port from 1 to 65535." >&2
   exit 1
 fi
-read -r -p 'SMTP username/login from provider settings: ' relay_user
+read -r -p 'SMTP2GO SMTP user (Sending > SMTP Users): ' relay_user
 echo 'If pasting over SSH is unreliable, use Windows Terminal and Ctrl+Shift+V, or type the credential.'
-read -r -s -p 'SMTP password/key (hidden): ' relay_password
+read -r -s -p 'SMTP2GO SMTP password (hidden): ' relay_password
 printf '\n'
 if [[ -z $relay_user || $relay_user =~ [[:space:]:] || -z $relay_password || $relay_password =~ [[:space:]:] ]]; then
   echo "SMTP username and password must be non-empty and contain no spaces or colons." >&2
