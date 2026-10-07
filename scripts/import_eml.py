@@ -22,6 +22,7 @@ LIMIT = 16 * 1024 * 1024
 ADDRESS = re.compile(r'[a-z0-9._+\-]+@[a-z0-9._\-]+\Z')
 ALLOWED_RECIPIENTS = {
     'maildev@hymecymeyseh.fun',
+    'minamigessel@hymecymeyseh.fun',
     # Retain support for archived messages addressed to the former mailbox.
     'codex@hymecymeyseh.fun',
     'auroraixion@hymecymeyseh.fun',

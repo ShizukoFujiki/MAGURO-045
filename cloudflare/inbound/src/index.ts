@@ -5,6 +5,7 @@ interface Env {
 const allowedRecipients = new Set([
   "maildev@hymecymeyseh.fun",
   "auroraixion@hymecymeyseh.fun",
+  "minamigessel@hymecymeyseh.fun",
 ]);
 
 export default {

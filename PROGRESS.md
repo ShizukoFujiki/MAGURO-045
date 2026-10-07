@@ -1,6 +1,6 @@
 # Project progress
 
-Updated: 2026-10-06
+Updated: 2026-10-07
 
 ## Objective
 
@@ -357,3 +357,14 @@ checks, and `git diff --check` passed on 2026-10-06.
 Validation: full `make test`, focused real-server CLI mailbox/search integration,
 Python compilation, shell syntax, and diff whitespace checks passed. Live
 installation and per-account verification await administrator access.
+
+### Minamigessel Internet address: 2026-10-07
+
+- Added minamigessel@hymecymeyseh.fun to the Worker recipient list, configured
+  routes, local importer, and acknowledgment receipt validation.
+- Deployed Worker version 62be6428-72d4-4206-bb43-7c3b9e10caa6 and applied its
+  added recipient route to mailbridge-inbound. Existing routes remain present.
+- Full make test, TypeScript check, deployment dry run, and new-recipient parser
+  smoke check passed. Fresh external receipt remains to be tested by the user.
+- New Internet arrivals use the existing pending-review KV archive and manual
+  import workflow; no unattended polling or new Ubuntu login account was enabled.
