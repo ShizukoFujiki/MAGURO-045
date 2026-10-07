@@ -23,6 +23,7 @@ ADDRESS = re.compile(r'[a-z0-9._+\-]+@[a-z0-9._\-]+\Z')
 ALLOWED_RECIPIENTS = {
     'maildev@hymecymeyseh.fun',
     'minamigessel@hymecymeyseh.fun',
+    'vilguinvyhypca@hymecymeyseh.fun',
     # Retain support for archived messages addressed to the former mailbox.
     'codex@hymecymeyseh.fun',
     'auroraixion@hymecymeyseh.fun',

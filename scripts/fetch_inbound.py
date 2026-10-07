@@ -48,6 +48,7 @@ def read_receipt(client, key):
                  and receipt.get('recipient') in (
                      'maildev@hymecymeyseh.fun',
                      'minamigessel@hymecymeyseh.fun',
+                     'vilguinvyhypca@hymecymeyseh.fun',
                      'codex@hymecymeyseh.fun', 'auroraixion@hymecymeyseh.fun'))
     except (ValueError, UnicodeError):
         valid = False

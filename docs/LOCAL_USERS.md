@@ -147,7 +147,8 @@ mailbridge download MESSAGE_ID /home/YOUR_USERNAME/Downloads/received.txt
 
 Local mailbox labels do not create public email addresses. Currently the deployed
 Cloudflare inbound routes are `maildev@hymecymeyseh.fun` and
-`auroraixion@hymecymeyseh.fun`, and `minamigessel@hymecymeyseh.fun`.
+`auroraixion@hymecymeyseh.fun`, `minamigessel@hymecymeyseh.fun`, and
+`vilguinvyhypca@hymecymeyseh.fun`.
 Other Ubuntu mailbox names can receive private
 Mailbridge messages immediately but need separately configured recipient routes
 and reviewed import before they can receive Internet email. Internet arrivals

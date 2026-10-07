@@ -6,6 +6,7 @@ const allowedRecipients = new Set([
   "maildev@hymecymeyseh.fun",
   "auroraixion@hymecymeyseh.fun",
   "minamigessel@hymecymeyseh.fun",
+  "vilguinvyhypca@hymecymeyseh.fun",
 ]);
 
 export default {

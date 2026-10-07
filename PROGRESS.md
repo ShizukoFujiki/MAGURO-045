@@ -368,3 +368,13 @@ installation and per-account verification await administrator access.
   smoke check passed. Fresh external receipt remains to be tested by the user.
 - New Internet arrivals use the existing pending-review KV archive and manual
   import workflow; no unattended polling or new Ubuntu login account was enabled.
+
+### Vilguinvyhypca Internet address: 2026-10-07
+
+- Added vilguinvyhypca@hymecymeyseh.fun to the Worker, configured routes,
+  importer, and receipt recipient validation.
+- Deployed Worker version d6218e20-1d35-4196-a3a4-36b47c70d6b4; Cloudflare applied
+  the new route to mailbridge-inbound. Existing routes remain configured.
+- Full make test, TypeScript check, deployment dry run and new-recipient parsing
+  passed. Fresh external email is still needed to verify actual receipt.
+- Inbound mail uses the existing pending-review archive and manual import path.
