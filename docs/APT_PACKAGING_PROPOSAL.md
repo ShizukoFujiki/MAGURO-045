@@ -2,6 +2,13 @@
 
 Status: Proposed. This document does not implement packaging or publish packages.
 
+The primary product goal is now standard IMAP/SMTP mail-client access, described
+in [the end-to-end mail-client proposal](MAIL_CLIENT_SUPPORT_PROPOSAL.md) and
+PROJECT_BRIEF.md. The terminal package remains optional for agents/administrators.
+The server package plan must accommodate the selected protocol services,
+account provisioning, canonical mailbox storage and migration; APT installation
+alone does not deliver the complete email experience.
+
 ## Problem and intended experience
 
 Mailbridge currently needs repository files, installation helpers, and manual

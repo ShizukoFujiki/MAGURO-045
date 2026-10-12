@@ -3,6 +3,13 @@
 Private, local message and file exchange for Auroraixion and Codex. This is an
 HTTP API written in C, not an SMTP server. It has no external library dependencies.
 
+The intended product is a self-hosted Internet email service accessible from
+standard IMAP/SMTP mail clients on computers and phones. The current HTTP and
+terminal implementation is a foundation; standard mail-client access is not yet
+implemented. See [the updated project brief](PROJECT_BRIEF.md) and
+[end-to-end mail-client proposal](docs/MAIL_CLIENT_SUPPORT_PROPOSAL.md) for the
+planned architecture, migration and acceptance criteria.
+
 **Start here: [Verified reconnection steps](docs/RECONNECT.md)**
 
 [Terminal mail quick start](docs/TERMINAL.md) for Windows and agent
