@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Exercise installed Dovecot 2.4 packages locally; no live mail or system changes."""
+import argparse
+import base64
+import grp
+import hashlib
+import imaplib
+import os
+from pathlib import Path
+import pwd
+import secrets
+import signal
+import smtplib
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+from email.message import EmailMessage
+from email import policy
+
+PROJECT = Path(__file__).resolve().parent.parent
+ROOT = Path('/')
+
+def authenticate_submission(path, username, password):
+    """Exercise the Dovecot auth-client protocol used by Postfix SASL."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(15)
+        sock.connect(str(path))
+        with sock.makefile('rwb') as stream:
+            stream.write(f'VERSION\t1\t0\nCPID\t{os.getpid()}\n'.encode())
+            stream.flush()
+            mechanisms = set()
+            for _ in range(30):
+                fields = stream.readline(4096).decode().rstrip('\n').split('\t')
+                if fields[0] == 'MECH':
+                    mechanisms.add(fields[1])
+                if fields[0] == 'DONE':
+                    break
+            else:
+                raise RuntimeError('Authentication handshake did not complete')
+            assert 'PLAIN' in mechanisms, 'PLAIN mechanism unavailable'
+            response = base64.b64encode(f'\0{username}\0{password}'.encode()).decode()
+            stream.write(f'AUTH\t1\tPLAIN\tservice=smtp\tsecured\tresp={response}\n'.encode())
+            stream.flush()
+            fields = stream.readline(4096).decode().rstrip('\n').split('\t')
+            assert fields[:2] in (['OK', '1'], ['FAIL', '1']), 'Unexpected authentication response'
+            if fields[0] == 'OK':
+                assert f'user={username}' in fields, 'Authenticated identity changed'
+            return fields[0] == 'OK'
+
+def main():
+    global ROOT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
+    args = parser.parse_args()
+    if args.extracted_root:
+        ROOT = args.extracted_root.resolve()
+    (PROJECT / '.runtime').mkdir(mode=0o700, exist_ok=True)
+    account = pwd.getpwuid(os.getuid()).pw_name
+    env = dict(os.environ)
+    env['LD_LIBRARY_PATH'] = f'{ROOT}/usr/lib/dovecot:{ROOT}/usr/lib/x86_64-linux-gnu'
+    with tempfile.TemporaryDirectory(prefix='mailbridge-dovecot-', dir=PROJECT / '.runtime') as temp:
+        base = Path(temp)
+        (base / 'run').mkdir()
+        (base / 'state').mkdir()
+        password = secrets.token_urlsafe(32)
+        other_password = secrets.token_urlsafe(32)
+        digest = hashlib.sha512(password.encode()).digest()
+        encoded = base64.b64encode(digest).decode()
+        users = base / 'users'
+        users.write_text('pilot@hymecymeyseh.fun:{SHA512}'+encoded+f':{os.getuid()}:{os.getgid()}::{base}/mail/pilot::\n'
+                         'other@hymecymeyseh.fun:{SHA512}'+base64.b64encode(hashlib.sha512(other_password.encode()).digest()).decode()+f':{os.getuid()}:{os.getgid()}::{base}/mail/other::\n')
+        users.chmod(0o600)
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                        '-subj','/CN=postoffice.hymecymeyseh.fun',
+                        '-addext','subjectAltName=DNS:postoffice.hymecymeyseh.fun',
+                        '-keyout',str(base/'key.pem'),'-out',str(base/'cert.pem')],check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        def port():
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1',0))
+                return sock.getsockname()[1]
+        imap_port, lmtp_port = port(), port()
+        config = base / 'dovecot.conf'
+        config.write_text(f'''dovecot_config_version = 2.4.2
+dovecot_storage_version = 2.4.2
+protocols = imap lmtp
+import_environment {{
+ LD_LIBRARY_PATH = {env["LD_LIBRARY_PATH"]}
+}}
+listen = 127.0.0.1
+base_dir = {base}/run
+state_dir = {base}/state
+libexec_dir = {ROOT}/usr/lib/dovecot
+mail_plugin_dir = {ROOT}/usr/lib/dovecot/modules
+default_internal_user = {account}
+default_login_user = {account}
+default_internal_group = {grp.getgrgid(os.getgid()).gr_name}
+first_valid_uid = {os.getuid()}
+log_path = {base}/dovecot.log
+ssl = required
+ssl_server_cert_file = {base}/cert.pem
+ssl_server_key_file = {base}/key.pem
+auth_mechanisms = plain login
+passdb passwd-file {{
+ passwd_file_path = {users}
+}}
+userdb passwd-file {{
+ passwd_file_path = {users}
+}}
+mail_driver = maildir
+mail_path = %{{home}}/Maildir
+namespace inbox {{
+ inbox = yes
+ separator = /
+ mailbox Sent {{
+  auto = subscribe
+  special_use = \\Sent
+ }}
+ mailbox Junk {{
+  auto = subscribe
+  special_use = \\Junk
+ }}
+}}
+service anvil {{
+ chroot =
+}}
+service imap-login {{
+ chroot =
+ inet_listener imap {{
+  port = 0
+ }}
+ inet_listener imaps {{
+  port = {imap_port}
+  ssl = yes
+ }}
+}}
+service lmtp {{
+ chroot =
+ inet_listener lmtp {{
+  port = {lmtp_port}
+ }}
+}}
+service auth {{
+ unix_listener submission-auth {{
+  mode = 0600
+ }}
+ unix_listener auth-userdb {{
+  mode = 0600
+ }}
+}}
+''')
+        subprocess.run([str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-n'],env=env,check=True,stdout=subprocess.DEVNULL)
+        proc = subprocess.Popen(['bwrap','--ro-bind','/','/','--setenv','LD_LIBRARY_PATH',env['LD_LIBRARY_PATH'],'--tmpfs','/tmp','--dev','/dev','--proc','/proc','--tmpfs','/usr/lib','--ro-bind','/usr/lib/x86_64-linux-gnu','/usr/lib/x86_64-linux-gnu','--ro-bind',str(ROOT/'usr/lib/dovecot'),'/usr/lib/dovecot','--tmpfs','/usr/lib/dovecot/modules/settings','--bind',str(base),str(base),str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-F','--',str(ROOT/'usr/sbin/dovecot'),'-F','-c',str(config)],env=env,
+                                stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                if proc.poll() is not None:
+                    raise RuntimeError(proc.stderr.read().decode() + ((base/'dovecot.log').read_text() if (base/'dovecot.log').exists() else ''))
+                try:
+                    with socket.create_connection(('127.0.0.1',imap_port),timeout=.2):
+                        break
+                except OSError:
+                    time.sleep(.1)
+            else:
+                raise RuntimeError('Pilot failed to open its IMAP listener')
+            auth_socket = base / 'run/submission-auth'
+            assert authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', password)
+            assert authenticate_submission(auth_socket, 'other@hymecymeyseh.fun', other_password)
+            assert not authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', other_password)
+            assert not authenticate_submission(auth_socket, 'missing@hymecymeyseh.fun', password)
+            message = EmailMessage()
+            message['From']='sender@example.com'
+            message['To']='pilot@hymecymeyseh.fun'
+            message['Subject']='HTML and two attachments pilot'
+            message.set_content('Plain text preserved.')
+            message.add_alternative('<html><body><a href="https://example.com/">Test link</a></body></html>',subtype='html')
+            message.add_attachment(b'first screenshot bytes',maintype='application',subtype='octet-stream',filename='one.bin')
+            message.add_attachment(b'second screenshot bytes',maintype='application',subtype='octet-stream',filename='two.bin')
+            raw=message.as_bytes(policy=policy.SMTP)
+            with smtplib.LMTP('127.0.0.1',lmtp_port,timeout=10) as delivery:
+                assert delivery.sendmail('sender@example.com',['pilot@hymecymeyseh.fun'],raw)=={}
+                delivery.mail('sender@example.com')
+                refused=delivery.rcpt('missing@hymecymeyseh.fun')
+                assert refused[0] >= 500, refused
+            context=ssl.create_default_context(cafile=str(base/'cert.pem'))
+            class LocalTLS(imaplib.IMAP4_SSL):
+                def _create_socket(self, timeout):
+                    sock=socket.create_connection(('127.0.0.1',self.port),timeout)
+                    return self.ssl_context.wrap_socket(sock,server_hostname='postoffice.hymecymeyseh.fun')
+            with LocalTLS('postoffice.hymecymeyseh.fun',imap_port,ssl_context=context,timeout=10) as client:
+                try:
+                    client.login('pilot@hymecymeyseh.fun','wrong-password')
+                    raise AssertionError('Invalid password accepted')
+                except imaplib.IMAP4.error:
+                    pass
+                client.login('pilot@hymecymeyseh.fun',password)
+                assert client.select('INBOX')[1]==[b'1']
+                status,data=client.fetch('1','(BODY.PEEK[])')
+                assert status=='OK'
+                received=next(item[1] for item in data if isinstance(item,tuple))
+                assert received.endswith(raw), 'Original MIME changed'
+                assert client.create('Projects')[0]=='OK'
+                assert client.store('1','+FLAGS',r'(\Seen)')[0]=='OK'
+                assert client.search(None,'SEEN')[1]==[b'1']
+            with LocalTLS('postoffice.hymecymeyseh.fun',imap_port,ssl_context=context,timeout=10) as client:
+                client.login('other@hymecymeyseh.fun',other_password)
+                assert client.select('INBOX')[1]==[b'0'], 'Other account saw pilot mail'
+            with LocalTLS('postoffice.hymecymeyseh.fun',imap_port,ssl_context=context,timeout=10) as client:
+                client.login('pilot@hymecymeyseh.fun',password)
+                client.select('INBOX')
+                assert client.search(None,'SEEN')[1]==[b'1']
+                assert any(b'Projects' in row for row in client.list()[1])
+            print('PASS: verified TLS, LMTP delivery, exact original MIME with HTML and two attachments, invalid-password rejection, account isolation, folders, read state, and submission SASL authentication socket.')
+        except Exception:
+            if (base/'dovecot.log').exists():
+                print((base/'dovecot.log').read_text())
+            raise
+        finally:
+            pidfile=base/'run/master.pid'
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text().strip()),signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.terminate()
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill(); proc.communicate()
+
+if __name__=='__main__':
+    main()
