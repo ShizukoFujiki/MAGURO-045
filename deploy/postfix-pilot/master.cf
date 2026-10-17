@@ -1,0 +1,7 @@
+# Loopback high port only; deliberately excludes smtp/25 and queue delivery.
+127.0.0.1:1587 inet n - n - - smtpd
+anvil unix - - n - 1 anvil
+tlsmgr unix - - n 1000? 1 tlsmgr
+rewrite unix - - n - - trivial-rewrite
+proxymap unix - - n - - proxymap
+cleanup unix n - n - 0 cleanup
