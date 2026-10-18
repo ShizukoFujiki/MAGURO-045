@@ -1,5 +1,19 @@
 # Project progress
 
+### Verified delivery and submission update: 2026-10-17
+
+- Fresh MediaSpace report passed SPF, aligned DKIM and DMARC after DNS repair;
+  automatic Mailbridge import, acknowledgment and readable inbox content were
+  independently verified. AOL/Proton receipt is user-confirmed via handoff.
+- PR #2 review passed the full test suite and Postfix config checks. The Dovecot
+  pilot passes in a short checkout but fails on long Unix-socket paths; fix pending.
+- User supplied passing administrator header-filter runtime output, including
+  restoration of DATA rejection and stopped listeners. Executed SHA was not shown.
+- Pilot still captures/discards synthetic mail; production mailbox integration
+  and public-client access remain unfinished. No code merge or deployment occurs
+  in this documentation update.
+- See [verification evidence and limitations](docs/VERIFICATION_2026-10-17.md).
+
 Updated: 2026-10-07
 
 ## Objective
