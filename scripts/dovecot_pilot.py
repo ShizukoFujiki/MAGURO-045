@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise extracted Dovecot 2.4 packages locally; no live mail or system changes."""
+"""Exercise installed Dovecot 2.4 packages locally; no live mail or system changes."""
+import argparse
 import base64
 import grp
 import hashlib
@@ -18,8 +19,7 @@ import time
 from email.message import EmailMessage
 from email import policy
 
-PROJECT = Path(__file__).resolve().parent.parent
-ROOT = PROJECT / '.runtime/dovecot-pilot/root'
+ROOT = Path('/')
 
 def authenticate_submission(path, username, password):
     """Exercise the Dovecot auth-client protocol used by Postfix SASL."""
@@ -49,10 +49,19 @@ def authenticate_submission(path, username, password):
             return fields[0] == 'OK'
 
 def main():
+    global ROOT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
+    args = parser.parse_args()
+    if args.extracted_root:
+        ROOT = args.extracted_root.resolve()
     account = pwd.getpwuid(os.getuid()).pw_name
     env = dict(os.environ)
     env['LD_LIBRARY_PATH'] = f'{ROOT}/usr/lib/dovecot:{ROOT}/usr/lib/x86_64-linux-gnu'
-    with tempfile.TemporaryDirectory(prefix='mailbridge-dovecot-', dir=PROJECT / '.runtime') as temp:
+    # Dovecot adds nested Unix sockets beneath base_dir. Keep this path short
+    # regardless of checkout depth or TMPDIR; TemporaryDirectory creates it
+    # privately (0700), and the existing bubblewrap bind exposes it to the pilot.
+    with tempfile.TemporaryDirectory(prefix='mb-dovecot-', dir='/tmp') as temp:
         base = Path(temp)
         (base / 'run').mkdir()
         (base / 'state').mkdir()

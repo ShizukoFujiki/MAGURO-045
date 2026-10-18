@@ -590,3 +590,25 @@ installation and per-account verification await administrator access.
   disposable-instance provisioning, header enforcement and administrator service
   installation remain pending. Existing live mail configuration was untouched.
 - Validation: full make test, Python compilation and git diff --check passed.
+
+### Administrator submission security pilot repository integration: 2026-10-17
+
+- Added the previously isolated administrator work to this repository: root-only
+  configuration backup, masked Dovecot package installation, disposable service
+  identity/storage/TLS/auth-socket provisioning, Postfix draft, and runtime tests.
+- Added a test-only visible From ownership Milter with explicit aliases, rejection
+  of ambiguous/unowned sender headers, private capture-and-discard, and fail-closed
+  outage behavior. This is not production delivery or authoritative mailbox storage.
+- Original host tests passed TLS/authentication/envelope controls and all header-mode
+  cases, exact MIME body preservation for HTML plus two attachments, outage deferral,
+  DATA-block restoration, and listener cleanup. Operator-provided host output
+  establishes those results; the relocated root runner must be rerun on deployment.
+- Paths now resolve from the checkout; local credentials, private captures, generated
+  certificates and host configuration backups are not committed. Portable filter
+  tests are included in make test. See docs/SUBMISSION_PILOT.md for current commands.
+- Remaining: real delivery/backend integration, migration/recovery, hardened services,
+  renewing public TLS, and external client acceptance. Public submission remains disabled.
+
+Repository validation: full `make test`, `make test-submission-config`, and
+`make test-dovecot-pilot` passed after relocation. Added Python sources compile,
+administrator shell scripts pass `bash -n`, and `git diff --check` is clean.

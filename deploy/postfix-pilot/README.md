@@ -4,6 +4,13 @@ This is a policy draft for a disposable Postfix instance, not an installer.
 Do not copy it over `/etc/postfix` or start it against the live queue. It has
 no relay credentials and does not change the existing outbound service.
 
+The repository now includes provisioning and runtime tests; see
+[the submission pilot guide](../../docs/SUBMISSION_PILOT.md). The configuration
+keeps DATA blocked by default. Header-mode testing temporarily substitutes a
+private capture-and-discard Milter, then restores that block. Internal proxymap
+and cleanup services support smtpd initialization and authorized envelopes;
+there is no queue manager or outbound delivery transport.
+
 The only configured TCP listener is `127.0.0.1:1587`. STARTTLS is required;
 Dovecot supplies SASL authentication. Both relay and recipient restrictions
 require authentication even for localhost. The sender map lists exact test
