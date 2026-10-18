@@ -1,5 +1,23 @@
 # Project progress
 
+### Combined integration branch: 2026-10-18
+
+- Combined the preserved local inbound/client improvements with PR #2 and the
+  tested short-path Dovecot fix in an isolated checkout. Both existing and new
+  filter tests remain in `make test`. Live services and the original dirty checkout
+  were not modified.
+- MediaSpace fresh-report delivery is resolved; see the later October 17
+  verification in docs/VERIFICATION_2026-10-17.md. The earlier investigation
+  entries below describe the state before DMARC publication.
+- Git-based handoff supersedes protected-home file copying. Runtime rerun output
+  was supplied by the user; no root runtime test of this combined branch is claimed.
+- Pilot capture/discard remains in place. Actual durable mailbox delivery, shared
+  IMAP/C API storage, migration and public access remain future work.
+- Combined validation passed: full `make test`, Postfix config checks, isolated
+  Dovecot TLS/LMTP/IMAP/SASL pilot, Worker TypeScript check and deployment dry run,
+  Python compilation, shell syntax and whitespace checks. Original source file
+  hashes match the snapshot taken before integration.
+
 ### MediaSpace report delivery investigation: 2026-10-17
 
 - Verified seven October 12–15 report originals reached the Cloudflare archive.

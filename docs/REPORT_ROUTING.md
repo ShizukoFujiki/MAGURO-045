@@ -1,5 +1,17 @@
 # Report delivery routing
 
+## Resolved status
+
+DMARC publication and a fresh report were verified on October 17. The matching
+report passed SPF, aligned DKIM and DMARC, was automatically imported and
+acknowledged, and was read from the intended Mailbridge inbox. AOL and Proton
+receipt was user-confirmed via the administrator handoff; AOL initially used
+spam. See [evidence and identifiers](VERIFICATION_2026-10-17.md).
+
+The investigation and initial DNS instructions below are historical. Do not add
+a second DMARC record or repeat the old provisioning steps merely because they
+are retained here. Old archived authentication results do not change with DNS.
+
 ## October 17 investigation
 
 The October 16 request to investigate missing MediaSpace reports was reviewed.
@@ -8,7 +20,7 @@ archive. All seven have gateway SPF and aligned DKIM passes, but `dmarc=none`.
 This proves delivery to the Cloudflare archive for the local-domain recipient;
 it does not prove AOL or Proton delivery.
 
-Current checks:
+Checks before the repair:
 
 - Public DNS lookup for `_dmarc.hymecymeyseh.fun` returned **NXDOMAIN**.
 - The exact Postfix transport lookup for `vilguinvyhypca@hymecymeyseh.fun`

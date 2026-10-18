@@ -118,9 +118,11 @@ messages and after abort; protocol failures never acknowledge an unverified mail
 On October 17, 2026 the original administrator-workspace versions passed all
 baseline and header-mode checks on the Ubuntu host using Dovecot 2.4.2 and Postfix
 3.10.6. DATA rejection was restored and test listeners stopped. This records the
-operator-provided host output; repository path adaptation still needs its own
-root runtime rerun when deployed. The portable policy/protocol tests can be run
-directly from this checkout without administrator access.
+operator-provided host output. The user later supplied passing output from the
+repository header-mode runner, including guard restoration and stopped listeners;
+the executed SHA was not shown. See [verification details](VERIFICATION_2026-10-17.md).
+The combined integration branch has not had a new root runtime rerun. The portable
+policy/protocol tests can be run directly without administrator access.
 
 Remaining: integrate an actual mailbox delivery path instead of discard; preserve
 durable archive/source identifiers and retry behavior; connect the C API to the
