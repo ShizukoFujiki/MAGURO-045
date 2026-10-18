@@ -362,6 +362,20 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         held_path.write_bytes(POLL_RAW)
         assert poll_once(held_kv, held_spool, SENDERS, SINCE, api_url, TOKEN)['errors'] == 1
         assert request('GET', '/v1/messages')[1] == after_import
+        # A configured relay return path passes the same real import/ack flow.
+        relay_kv = FakeKV()
+        envelope = 'bounce.test=key@em123.example.net'
+        relay_kv.remote_raw = POLL_RAW.replace(b'header.d=example.net', b'header.i=@example.net').replace(
+            b'smtp.mailfrom=sender@example.net', ('smtp.mailfrom=' + envelope).encode())
+        relay_kv.get_metadata = lambda key: {**POLL_META, 'envelopeFrom': envelope}
+        relay_spool = Path(tmp) / 'relay-review'
+        paths = {'sender@example.net': ['em123.example.net']}
+        assert poll_once(relay_kv, relay_spool, SENDERS, SINCE, api_url, TOKEN)['held'] == 1
+        assert poll_once(relay_kv, relay_spool, SENDERS, SINCE, api_url, TOKEN,
+                         return_path_domains=paths)['imported'] == 1
+        assert relay_kv.writes == 1
+        assert poll_once(relay_kv, relay_spool, SENDERS, SINCE, api_url, TOKEN,
+                         return_path_domains=paths)['processed'] == 1
         assert request('POST', '/v1/messages', b'bad', extra={'X-Mailbridge-To': bot.address})[0] == 400
         assert request('POST', '/v1/messages', b'bad', extra={
             'X-Mailbridge-From': alice.address, 'X-Mailbridge-To': bot.address,

@@ -14,6 +14,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 
 DEFAULT_CONFIG = Path.home() / '.mailbridge' / 'config.json'
 LIMIT = 16 * 1024 * 1024
@@ -23,6 +24,30 @@ ID = re.compile(r'[0-9a-f]{32}\Z')
 def safe(text):
     """Prevent received mail from injecting terminal control sequences."""
     return ''.join(c if c.isprintable() or c in '\n\t' else '?' for c in str(text))
+
+
+def message_links(text):
+    links = []
+    for match in re.finditer(r'https?://[^\s<>\x00-\x1f\x7f]+', text):
+        url = match.group().rstrip('.,;')
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            if not parsed.hostname or parsed.username or parsed.password:
+                continue
+            if any(not c.isprintable() for c in url):
+                continue
+        except ValueError:
+            continue
+        if url not in links:
+            links.append(url)
+    return links
+
+
+def terminal_link(url):
+    # Only our validated HTTP(S) URLs may enter terminal escape sequences.
+    if sys.stdout.isatty() and message_links(url) == [url]:
+        return '\x1b]8;;' + url + '\x1b\\' + url + '\x1b]8;;\x1b\\'
+    return safe(url)
 
 
 def valid_address(value):
@@ -43,6 +68,8 @@ class Client:
             raise ValueError('Use http://127.0.0.1:PORT through your SSH tunnel')
         self.token = token
         self.rows = []
+        self.links = []
+        self.last_read = None
         # Credentials must never follow redirects or pass through HTTP proxies.
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -106,12 +133,39 @@ class Client:
         raise ValueError('Use a full message ID, or a number from the last inbox/sent/all listing in this session')
 
     def read(self, ref):
+        self.links = []
+        self.last_read = None
         mid = self.resolve(ref)
         meta = self.metadata(mid)
         print(safe(f"From: {meta['from']}\nTo: {meta['to']}\nSubject: {urllib.parse.unquote(meta['subject'])}\nID: {mid}"))
         if meta.get('filename'):
             print('Attachment: ' + safe(urllib.parse.unquote(meta['filename'])))
-        print('\n' + safe(self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')))
+        body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
+        print('\n' + safe(body))
+        self.links = message_links(body)
+        self.last_read = mid
+        if self.links:
+            print('\nLinks (Ctrl+click in terminals that support links):')
+            for i, url in enumerate(self.links, 1):
+                print(f'{i}: ' + terminal_link(url))
+            print('Use open NUMBER to open a link on this computer.')
+        else:
+            print('\nNo HTTP/HTTPS links were found in this message.')
+
+    def open_link(self, number):
+        if not self.links:
+            if self.last_read is None:
+                raise ValueError('Read a message first, then use open with its link number')
+            raise ValueError('The message you just read contains no HTTP/HTTPS links')
+        if not 1 <= number <= len(self.links):
+            raise ValueError(f'Choose a link number between 1 and {len(self.links)} from the Links section')
+        url = self.links[number - 1]
+        if os.environ.get('SSH_CONNECTION') or os.environ.get('SSH_TTY'):
+            print('This is an SSH session. Ctrl+click or copy this link into your own browser:')
+            print(terminal_link(url))
+            return
+        if not webbrowser.open(url):
+            raise RuntimeError('Could not open a browser. Copy the link from the message into your browser.')
 
     def deliver(self, mid, to, subject, filename=''):
         chunks = []
@@ -222,6 +276,8 @@ def parser():
     init.add_argument('--ssh', default='', help='SSH destination or alias; optional')
     for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'all']:
         sub.add_parser(cmd)
+    opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
+    opener.add_argument('number', type=int)
     search = sub.add_parser('search', help='Search mailbox addresses, subject, filename and body')
     search.add_argument('query', nargs='+')
     search.add_argument('--folder', choices=['inbox', 'sent', 'all'], default='inbox')
@@ -254,6 +310,8 @@ def execute(client, args):
         client.redeliver(args.message)
     elif cmd == 'read':
         client.read(args.message)
+    elif cmd == 'open':
+        client.open_link(args.number)
     elif cmd == 'send':
         client.send(args.to, args.subject, args.body, args.file, internet=args.internet)
     elif cmd == 'reply':
@@ -269,7 +327,7 @@ def execute(client, args):
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
     client.listing('inbox')
-    print('Commands: inbox, search WORDS, sent, all, read NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    print('Commands: inbox, search WORDS, sent, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()

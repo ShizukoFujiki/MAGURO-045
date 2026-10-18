@@ -1,0 +1,14 @@
+[Unit]
+Description=Mailbridge local mailbox server
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-c
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-c/scripts/start_server.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+# Postfix postdrop needs its installed set-group-ID queue privilege.
+
+[Install]
+WantedBy=default.target

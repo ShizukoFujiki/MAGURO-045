@@ -2,6 +2,8 @@
 Description=Fetch, screen and import Mailbridge inbound email
 After=network-online.target
 Wants=network-online.target
+Requires=mailbridge-server.service
+After=mailbridge-server.service
 
 [Service]
 Type=oneshot

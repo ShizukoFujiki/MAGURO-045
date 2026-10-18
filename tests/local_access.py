@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as directory:
     token.write_text('a' * 64 + '\n')
     with patch.object(sys, 'argv', ['mailbridge', '--config', str(config), 'inbox']), \
          patch.object(launcher.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='seodev')), \
-         patch.object(launcher, 'Path', return_value=token), \
+         patch.object(launcher, 'load_token', return_value='a' * 64), \
          patch.dict(os.environ, {'MAILBRIDGE_TOKEN': 'stale-token'}), \
          patch.object(launcher, 'main') as main:
         launcher.run()
@@ -34,8 +34,28 @@ with tempfile.TemporaryDirectory() as directory:
     data['address'] = 'auroraixion@hymecymeyseh.fun'
     config.write_text(json.dumps(data))
     with patch.object(sys, 'argv', ['mailbridge', '--config', str(config), 'inbox']), \
-         patch.object(launcher, 'Path', return_value=token), patch.dict(os.environ), \
+         patch.object(launcher, 'load_token', return_value='a' * 64), patch.dict(os.environ), \
          patch.object(launcher, 'main'):
         launcher.run()
     assert json.loads(config.read_text()) == data
+    personal = config.parent / 'shared.token'
+    personal.write_text('b' * 64)
+    personal.chmod(0o600)
+    with patch.object(launcher.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=directory)):
+        assert launcher.load_token() == 'b' * 64
+        personal.chmod(0o644)
+        try:
+            launcher.load_token()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Public token should be rejected')
+        personal.unlink()
+        personal.symlink_to(token)
+        try:
+            launcher.load_token()
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Symlink token should be rejected')
 print('PASS: local mailbox defaults, private configuration, saved config preservation, stale-token override')

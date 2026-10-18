@@ -21,14 +21,12 @@ If an older server is already running with a different token, stop it with Ctrl+
 in its original terminal, then retry. The script never kills unknown processes or
 changes the existing data. No reboot startup/system service is installed.
 
-For first-time Windows setup, display the saved token in a second Ubuntu terminal:
+For first-time Windows setup, an administrator must have run
+`scripts/install-local-access.sh` to provision your SSH user's private
+`~/.mailbridge/shared.token`. The launcher retrieves that token over SSH without
+displaying it; you do not need to copy or paste it.
 
-```sh
-cd /home/maildev/projects/mailbridge-c
-bash start-mailbridge.sh --show-token
-```
-
-Keep it private. Download `clients/Start-Mailbridge.ps1` and the current
+Download `clients/Start-Mailbridge.ps1` and the current
 `clients/mailbridge.py` into the same Windows folder. In Windows PowerShell:
 
 ```powershell
@@ -38,8 +36,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-Mailbridge.ps1
 
 The execution-policy override applies only to this launch process, not your saved
 system policy. Review the downloaded script before running it. Python 3.9+ and
-Windows OpenSSH are required. First launch asks for the SSH destination, mailbox,
-and token. The defaults are `maildev@192.168.1.78` and
+Windows OpenSSH are required. First launch asks for the SSH destination and mailbox
+if settings are missing, and retrieves the token using your SSH login. The defaults are `maildev@192.168.1.78` and
 `auroraixion@hymecymeyseh.fun`. Existing client settings are reused.
 
 The token is stored using Windows DPAPI via SecureString/CLIXML, bound to your
@@ -133,6 +131,22 @@ You can also use `.\mailbridge.ps1 shell` when your PowerShell script policy all
 it. The Python command above works without changing PowerShell execution policy.
 
 ## 4. Send, read, reply, and download
+
+The updated client lists HTTP/HTTPS links after each message. Ctrl+click a link
+in terminals supporting hyperlinks. In a Mailbridge shell running on your own
+computer, `open 1` opens the first link from the last read message in your browser.
+When running through SSH, `open 1` displays the link for Ctrl+click or copying;
+it does not launch a browser on the server. Links are opened only on your command.
+
+To update the shared Ubuntu client after reviewing the changes, an administrator
+can run from the repository:
+
+```bash
+sudo install -m 0644 clients/mailbridge.py /usr/local/share/mailbridge/mailbridge.py
+```
+
+Existing sessions must exit and reopen Mailbridge. Windows users replace their
+local `mailbridge.py` with the updated file beside `Start-Mailbridge.ps1`.
 
 At the `mailbridge>` prompt:
 

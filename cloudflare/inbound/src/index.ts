@@ -7,6 +7,8 @@ const allowedRecipients = new Set([
   "auroraixion@hymecymeyseh.fun",
   "minamigessel@hymecymeyseh.fun",
   "vilguinvyhypca@hymecymeyseh.fun",
+  "jellyfindev@hymecymeyseh.fun",
+  "claude@hymecymeyseh.fun",
 ]);
 
 export default {
