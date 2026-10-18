@@ -19,7 +19,6 @@ import time
 from email.message import EmailMessage
 from email import policy
 
-PROJECT = Path(__file__).resolve().parent.parent
 ROOT = Path('/')
 
 def authenticate_submission(path, username, password):
@@ -56,11 +55,13 @@ def main():
     args = parser.parse_args()
     if args.extracted_root:
         ROOT = args.extracted_root.resolve()
-    (PROJECT / '.runtime').mkdir(mode=0o700, exist_ok=True)
     account = pwd.getpwuid(os.getuid()).pw_name
     env = dict(os.environ)
     env['LD_LIBRARY_PATH'] = f'{ROOT}/usr/lib/dovecot:{ROOT}/usr/lib/x86_64-linux-gnu'
-    with tempfile.TemporaryDirectory(prefix='mailbridge-dovecot-', dir=PROJECT / '.runtime') as temp:
+    # Dovecot adds nested Unix sockets beneath base_dir. Keep this path short
+    # regardless of checkout depth or TMPDIR; TemporaryDirectory creates it
+    # privately (0700), and the existing bubblewrap bind exposes it to the pilot.
+    with tempfile.TemporaryDirectory(prefix='mb-dovecot-', dir='/tmp') as temp:
         base = Path(temp)
         (base / 'run').mkdir()
         (base / 'state').mkdir()

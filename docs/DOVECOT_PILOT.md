@@ -1,5 +1,10 @@
 # Local Dovecot pilot
 
+The disposable runtime uses a private, automatically removed directory under
+`/tmp`, independent of checkout depth and `TMPDIR`. This keeps Dovecot's nested
+Unix-socket paths within Linux's length limit. Test credentials, certificates
+and mail stay in that private directory for the duration of the pilot.
+
 Implemented 2026-10-13 for the selected server hostname
 `postoffice.hymecymeyseh.fun`. This is an isolated protocol test, not a live
 mailbox installation or cutover.
@@ -62,7 +67,7 @@ this session. No sudo installation was performed.
 
 Repository integration update: the pilot now defaults to installed system
 packages; use `make test-dovecot-pilot` after administrator package installation.
-It creates disposable state under the checkout's ignored `.runtime/`. The
+It creates disposable state in a short private directory under `/tmp`. The
 Postfix/Dovecot administrator and header-filter security pilot has been verified
 on the host. See [current scripts and remaining work](SUBMISSION_PILOT.md).
 
