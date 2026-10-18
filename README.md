@@ -10,6 +10,11 @@ implemented. See [the updated project brief](PROJECT_BRIEF.md) and
 [end-to-end mail-client proposal](docs/MAIL_CLIENT_SUPPORT_PROPOSAL.md) for the
 planned architecture, migration and acceptance criteria.
 
+The isolated Postfix/Dovecot security pilot and administrator scripts are now
+tracked here. See [the submission pilot](docs/SUBMISSION_PILOT.md) for provisioning,
+visible sender ownership tests, verified host results, and remaining delivery work.
+This pilot does not enable live submission or migrate mailboxes.
+
 **Start here: [Verified reconnection steps](docs/RECONNECT.md)**
 
 [Terminal mail quick start](docs/TERMINAL.md) for Windows and agent

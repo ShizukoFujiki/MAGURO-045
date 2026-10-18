@@ -10,7 +10,15 @@ test: build/mailbridge
 	python3 tests/launcher.py
 	python3 tests/kv_api.py
 	python3 tests/inbound_poll.py
+	python3 tests/inbound_status.py
+	python3 tests/review_inbound.py
 	python3 tests/local_access.py
+	python3 tests/client_links.py
+	python3 tests/submission_from_filter.py
+test-submission-config:
+	python3 tests/submission_config.py
+test-dovecot-pilot:
+	python3 scripts/dovecot_pilot.py
 clean:
 	rm -rf build
-.PHONY: all test clean
+.PHONY: all test clean test-submission-config test-dovecot-pilot

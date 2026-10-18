@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from poll_inbound import screen, timestamp
+from poll_inbound import screen, timestamp, validate_return_path_domains
+from import_eml import parse_eml
 
 RAW = b'''Received: from mail.example.net by cloudflare-email.net (cloudflare) id test\r
 Authentication-Results: mx.cloudflare.net;\r
@@ -29,6 +30,66 @@ class Screening(unittest.TestCase):
 
     def test_valid(self):
         self.assertEqual(self.check(), 'eligible')
+
+    def test_authenticated_senders(self):
+        envelope = 'bounce+token@relay.vendor.net'
+        raw = RAW.replace(b'smtp.mailfrom=sender@example.net', ('smtp.mailfrom=' + envelope).encode())
+        meta = {**META, 'envelopeFrom': envelope}
+        def check(source=raw, metadata=meta):
+            return screen(source, metadata, set(), SINCE, sender_policy='authenticated')
+        self.assertEqual(check(), 'eligible')
+        self.assertEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
+        for method in (b'dkim', b'dmarc', b'spf'):
+            self.assertNotEqual(check(raw.replace(method + b'=pass', method + b'=fail')), 'eligible')
+        self.assertNotEqual(check(metadata={**meta, 'envelopeFrom': 'other@relay.vendor.net'}), 'eligible')
+        self.assertNotEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')), 'eligible')
+        self.assertNotEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
+        attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
+        self.assertNotEqual(check(attached), 'eligible')  # No readable message body.
+
+    def test_gateway_dkim_identity(self):
+        raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net')
+        self.assertEqual(self.check(raw), 'eligible')
+        for identity in (b'@example.net.evil', b'@other.net', b'@@example.net',
+                         b'@example.net header.i=@example.net',
+                         b'@example.net header.d=other.net'):
+            self.assertNotEqual(self.check(raw.replace(b'@example.net;', identity + b';')), 'eligible')
+        self.assertEqual(self.check(RAW.replace(b'header.d=example.net',
+                                               b'header.d=example.net header.i=@example.net')), 'eligible')
+
+    def test_relay_return_path(self):
+        envelope = 'bounce.test=key@em123.example.net'
+        raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net').replace(
+            b'smtp.mailfrom=sender@example.net', ('smtp.mailfrom=' + envelope).encode())
+        meta = {**META, 'envelopeFrom': envelope}
+        mapping = {'sender@example.net': ['em123.example.net']}
+        def check(source=raw, metadata=meta, paths=mapping):
+            return screen(source, metadata, SENDERS, SINCE, paths)
+        self.assertEqual(check(), 'eligible')
+        self.assertEqual(check(paths={}), 'sender-not-allowed')
+        for bad in ('bounce@em123.example.net.evil', 'bounce@other.example.net', 'bad@@em123.example.net'):
+            self.assertEqual(check(metadata={**META, 'envelopeFrom': bad}), 'sender-not-allowed')
+        self.assertNotEqual(check(source=raw.replace(envelope.encode(), b'other@em123.example.net')), 'eligible')
+        for method in (b'spf', b'dkim', b'dmarc'):
+            for result in (b'none', b'fail', b'pass.evil'):
+                self.assertNotEqual(check(source=raw.replace(method + b'=pass', method + b'=' + result)), 'eligible')
+        self.assertNotEqual(check(source=raw.replace(b'From: sender@example.net', b'From: other@example.net')), 'eligible')
+        self.assertEqual(check(source=raw.replace(b'Content-Type:',
+                            b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'attachment-review')
+        self.assertNotEqual(check(source=raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
+        self.assertNotEqual(check(source=raw.replace(b'dkim=pass', b'dkim=pass; dkim=pass')), 'eligible')
+
+    def test_return_path_configuration(self):
+        validate_return_path_domains({'sender@example.net': ['em123.example.net']}, SENDERS)
+        for mapping in ([], {'other@example.net': ['em123.example.net']},
+                        {'sender@example.net': []}, {'sender@example.net': 'em123.example.net'},
+                        {'sender@example.net': ['example.net']},
+                        {'sender@example.net': ['em123.example.net.evil']},
+                        {'sender@example.net': ['*.example.net']},
+                        {'sender@example.net': ['em123..example.net']},
+                        {'sender@example.net': ['EM123.example.net']}):
+            with self.assertRaises(ValueError):
+                validate_return_path_domains(mapping, SENDERS)
 
     def test_authentication(self):
         for method in (b'dkim', b'dmarc', b'spf'):
@@ -58,7 +119,29 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(self.check(meta={**META, 'receivedAt': None}), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'text/plain', b'application/octet-stream')), 'eligible')
-        self.assertNotEqual(self.check(RAW.replace(b'text/plain', b'text/html')), 'eligible')
+        self.assertEqual(self.check(RAW.replace(b'text/plain', b'text/html')), 'eligible')
+
+    def test_html_button_links(self):
+        raw = RAW.split(b'Hello from')[0].replace(b'text/plain', b'text/html')
+        raw += (b'<p><a href="https://claude.ai/magic-link#token:abc==">Sign in</a></p>'
+                b'<a href="https://example.net/?a=1&amp;b=2">Other</a>'
+                b'<a href="javascript:alert(1)">Unsafe</a>'
+                b'<head><a href="https://hidden.example">Hidden</a></head>'
+                b'<a href="https://[invalid">Malformed</a>')
+        body = parse_eml(raw, META['envelopeTo'])['body'].decode()
+        self.assertIn('Sign in <https://claude.ai/magic-link#token:abc==>', body)
+        self.assertIn('Other <https://example.net/?a=1&b=2>', body)
+        self.assertNotIn('javascript:', body)
+        self.assertNotIn('hidden.example', body)
+        self.assertNotIn('https://[invalid', body)
+
+    def test_html_text(self):
+        raw = RAW.split(b'Hello from')[0].replace(b'text/plain', b'text/html')
+        raw += b'<head><style>hidden</style></head><p>Order &amp; receipt</p><script>evil()</script><p>Total: $20</p>'
+        self.assertEqual(parse_eml(raw, META['envelopeTo'])['body'], b'Order & receipt\nTotal: $20')
+        self.assertEqual(self.check(raw), 'eligible')
+        with self.assertRaises(ValueError):
+            parse_eml(raw.split(b'<head>')[0] + b'<script>hidden</script>', META['envelopeTo'])
 
 if __name__ == '__main__':
     unittest.main()

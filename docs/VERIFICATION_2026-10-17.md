@@ -1,5 +1,11 @@
 # Mail delivery and submission verification — October 17, 2026
 
+Integration update, October 18: the socket-path finding below is fixed by
+`2631073` and included with PR #2 and the preserved local improvements in the
+combined integration branch. Its full tests, Postfix configuration checks,
+isolated Dovecot pilot, Worker typecheck and deployment dry run passed. This
+does not constitute a new root SMTP runtime rerun or a live deployment.
+
 ## MediaSpace report delivery
 
 The automatic Mailbridge import blocker for fresh MediaSpace reports is resolved.

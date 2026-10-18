@@ -3,25 +3,53 @@
 `scripts/poll_inbound.py` performs one fetch → screen → import → verify → acknowledge
 cycle. The supplied user systemd timer runs it every five minutes. It never sends
 email, executes email instructions, opens attachments, or wakes a Codex agent.
-The C server must already be running. The timer does not start or replace it.
+The installed inbound service starts the Mailbridge server service as a dependency.
 
 ## Screening policy
 
 Automatic import requires all of the following:
 
-- An exact address in `allowed_senders`, matching both the single From address
-  and the Cloudflare envelope sender.
+- With `sender_policy: "authenticated"` (enabled on this host), any valid single
+  From address is accepted when the checks below pass. Changing service sender
+  addresses and bounce envelope addresses need no allowlist entries. SPF must
+  still authenticate the exact envelope address, and DKIM/DMARC the From domain.
+- With `sender_policy: "allowlist"` (the compatibility default when omitted),
+  an exact single From address must be in `allowed_senders`. The envelope must match
+  that address, or use an exact return-path subdomain explicitly configured for
+  that sender in `return_path_domains`. No suffix or wildcard matching occurs.
 - Mail received at or after `not_before`. Set this to activation time, keeping
   older, possibly manually imported mail in review to avoid legacy duplicates.
 - A Cloudflare Received trace and exactly one `mx.cloudflare.net`
   Authentication-Results field. Require SPF pass for the exact envelope sender,
-  DKIM pass for the exact From domain, and DMARC pass for that domain. Missing,
+  DKIM pass for the exact From domain (`header.d`, or Cloudflare's `header.i`
+  identity domain), and DMARC pass for that domain. Missing,
   duplicate, unsupported, conflicting, or unaligned results go to review.
-- Exactly one `X-CF-SpamH-Score` of 0 or 1. This is a conservative local admission
+
+For the verified SMTP2GO report sender, the private configuration can include:
+
+```json
+"return_path_domains": {
+  "vilguinvyhypca@hymecymeyseh.fun": ["em1023268.hymecymeyseh.fun"]
+}
+```
+
+Configuration validation requires exact lowercase subdomains of each approved
+sender's domain. SPF must pass for the full archived envelope address, and DKIM
+and DMARC must still authenticate the From domain. `dmarc=none` remains held.
+Cloudflare's separate SPF HELO result is ignored; duplicate MAIL FROM results
+are rejected. Attachments remain held in allowlist mode.
+- Exactly one `X-CF-SpamH-Score` of 0, 1 or 2 in authenticated mode, or 0 or 1
+  in allowlist mode. Score 2 was observed on authenticated Claude sign-in emails.
+  This is a local admission
   rule, not a malware verdict; missing or other scores go to review.
-- Parseable MIME with a nonempty plain-text body. All attachments, including text
-  attachments, inline images, and unsupported MIME parts, go to review. HTML in
-  multipart alternatives is not rendered or imported.
+- Parseable MIME with a nonempty readable text body. HTML-only email is converted
+  to inert text without loading remote content; scripts, styles, and document
+  head content are omitted. An existing nonempty plain-text body takes priority.
+  In authenticated mode, one attachment may be stored without being opened or
+  executed. Multiple attachments remain unsupported and go to review. In allowlist
+  mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
+  multipart alternatives is not rendered; text conversion is used only when the
+  plain-text body is absent or empty.
 
 The trust boundary is the configured private KV archive populated only by the
 Cloudflare routing Worker. The poller re-fetches envelope metadata and compares
@@ -43,6 +71,37 @@ workflow in [TERMINAL.md](TERMINAL.md). No archive is deleted. No antivirus scan
 is installed. The timer logs counts and archive UUIDs, not message contents.
 
 ## Configure privately
+
+To preview a held message as maildev, copy its archive UUID from the status report:
+
+```sh
+python3 scripts/review_inbound.py ARCHIVE_UUID
+```
+
+The preview shows escaped text, attachment metadata, and the screening reason.
+It does not open attachments or follow links. To explicitly import that message:
+
+```sh
+python3 scripts/review_inbound.py ARCHIVE_UUID --import
+```
+
+This overrides that message's screening hold without changing the automatic
+sender policy. The command verifies stored contents before acknowledgment,
+retains the original archive, and reuses existing receipts on retry. It shares
+the poller's lock; if a poll is active, retry after the cycle finishes.
+
+
+As maildev, inspect the last locally recorded import and screening results:
+
+```sh
+python3 scripts/inbound_status.py --mailbox vilguinvyhypca@hymecymeyseh.fun
+```
+
+Omit `--mailbox` for every address, or add `--json` for a structured report.
+This is read-only and uses the private local spool; it does not refresh Cloudflare,
+open attachments, import messages, or change sender permissions. A recorded import
+is historical status, not a fresh check that the message still exists in the server.
+
 
 1. Create a Cloudflare API token with **Account → Workers KV Storage → Edit**
    restricted to the required account. Receipt writes require Edit, not just Read.
@@ -92,16 +151,18 @@ With credentials configured and the one-shot live check passing:
 ```sh
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/mailbridge-inbound.service deploy/systemd/mailbridge-inbound.timer ~/.config/systemd/user/
+cp deploy/systemd/mailbridge-server.service ~/.config/systemd/user/
 systemctl --user daemon-reload
+systemctl --user enable --now mailbridge-server.service
 systemctl --user enable --now mailbridge-inbound.timer
 systemctl --user list-timers mailbridge-inbound.timer
 journalctl --user -u mailbridge-inbound.service -n 30
 ```
 
 Stop polling with `systemctl --user disable --now mailbridge-inbound.timer`.
-User timers normally depend on the user's systemd session. Running after logout
-or reboot requires user lingering and a separately managed C server startup;
-neither is installed by these files. The service times out after four minutes.
+Enable background operation with `loginctl enable-linger maildev` (administrator
+authorization may be required). Stop a manually launched server before starting
+the server service. The service reuses the existing token and message store. The service times out after four minutes.
 Overlapping pollers sharing a spool are prevented with a file lock.
 
 An unavailable server or denied API request leaves mail for the next cycle.

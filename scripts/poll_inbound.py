@@ -31,7 +31,7 @@ def timestamp(value):
     return result
 
 
-def screen(raw, metadata, senders, not_before):
+def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_policy='allowlist'):
     """Only for bytes fetched from our trusted Cloudflare archive, never arbitrary EML.
 
     Trust the gateway's unique mx.cloudflare.net result, not another hop's result.
@@ -49,8 +49,22 @@ def screen(raw, metadata, senders, not_before):
         if len(from_headers) != 1 or from_headers[0].defects or len(from_headers[0].addresses) != 1:
             return 'ambiguous-sender'
         sender = from_headers[0].addresses[0].addr_spec.lower()
-        if sender not in senders or metadata.get('envelopeFrom', '').lower() != sender:
+        envelope = metadata.get('envelopeFrom', '').lower()
+        if sender_policy not in ('allowlist', 'authenticated'):
+            return 'invalid-sender-policy'
+        if not ADDRESS.fullmatch(sender):
+            return 'ambiguous-sender'
+        if sender_policy == 'allowlist' and sender not in senders:
             return 'sender-not-allowed'
+        if sender_policy == 'authenticated' and not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope):
+            return 'invalid-envelope-sender'
+        if sender_policy == 'allowlist' and envelope != sender:
+            # Only exact, operator-configured return-path subdomains for this
+            # approved From address. SPF below must authenticate this full address.
+            domains = (return_path_domains or {}).get(sender, [])
+            if (not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope)
+                    or envelope.rsplit('@', 1)[1] not in domains):
+                return 'sender-not-allowed'
         # Cloudflare prepends its Received trace and Authentication-Results. Reject
         # duplicate gateway results, including injected lookalikes, rather than
         # searching for any passing result in a sender-controlled header chain.
@@ -77,15 +91,30 @@ def screen(raw, metadata, senders, not_before):
             clause = relevant[0]
             values = re.findall(rf'(?:^|\s){re.escape(prop)}\s*=\s*([^\s]+)', clause)
             return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
-        if not (passes('dkim', 'header.d', domain) and passes('dmarc', 'header.from', domain)
-                and passes('spf', 'smtp.mailfrom', sender)):
+        dkim = [c for c in clauses if re.match(r'dkim\s*=', c)]
+        dkim_ok = False
+        if len(dkim) == 1 and re.match(r'dkim\s*=\s*pass(?:\s|$)', dkim[0]):
+            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', dkim[0])
+            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', dkim[0])
+            # RFC 8601 permits header.i; Cloudflare currently reports that form.
+            # Reject duplicated or conflicting identities rather than picking one.
+            identity_ok = (len(identities) == 1 and identities[0].count('@') == 1
+                           and identities[0].rsplit('@', 1)[1] == domain)
+            dkim_ok = ((ds == [domain] and (not identities or identity_ok))
+                       or (not ds and identity_ok))
+        if not (dkim_ok and passes('dmarc', 'header.from', domain)
+                and passes('spf', 'smtp.mailfrom', envelope)):
             return 'authentication-not-passing-or-aligned'
         scores = message.get_all('X-CF-SpamH-Score', [])
-        if len(scores) != 1 or not re.fullmatch(r'[01]', str(scores[0]).strip()):
+        maximum_score = 2 if sender_policy == 'authenticated' else 1
+        if (len(scores) != 1 or not re.fullmatch(r'[0-9]', str(scores[0]).strip())
+                or int(str(scores[0]).strip()) > maximum_score):
             return 'spam-score-missing-or-needs-review'
         for part in message.walk():
             if part.get_filename() is not None or part.get_content_disposition() == 'attachment':
-                return 'attachment-review'
+                if sender_policy == 'allowlist':
+                    return 'attachment-review'
+                continue
             if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
                 return 'unsupported-content-review'
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
@@ -96,7 +125,8 @@ def screen(raw, metadata, senders, not_before):
         return 'malformed-message-or-metadata'
 
 
-def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100):
+def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
+              return_path_domains=None, sender_policy='allowlist'):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0}
@@ -133,7 +163,7 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 metadata = client.get_metadata(key)
                 if client.get_value(key) != raw:
                     raise ValueError('Local and cloud originals differ')
-                reason = screen(raw, metadata, senders, not_before)
+                reason = screen(raw, metadata, senders, not_before, return_path_domains, sender_policy)
                 decision = {'version': 1, 'source_key': digest, 'reason': reason,
                             'checked_at': datetime.now(timezone.utc).isoformat()}
                 save_receipt(path.with_suffix('.screen.json'), decision)
@@ -157,8 +187,11 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
 def load_config(path):
     config = json.loads(private_bytes(path, 65536))
     senders = config.get('allowed_senders')
+    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated'):
+        raise ValueError('sender_policy must be allowlist or authenticated')
     if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
         raise ValueError('allowed_senders must be a list of lowercase email addresses')
+    validate_return_path_domains(config.get('return_path_domains', {}), senders)
     timestamp(config.get('not_before'))
     for name in ('cloudflare_account_id', 'kv_namespace_id'):
         if not re.fullmatch(r'[0-9a-f]{32}', config.get(name, '')):
@@ -167,6 +200,21 @@ def load_config(path):
         if not Path(config.get(name, '')).is_absolute():
             raise ValueError(name + ' must be an absolute path')
     return config
+
+
+def validate_return_path_domains(mapping, senders):
+    if not isinstance(mapping, dict):
+        raise ValueError('return_path_domains must map approved senders to exact subdomains')
+    for sender, domains in mapping.items():
+        if sender not in senders or not isinstance(domains, list) or not domains:
+            raise ValueError('Return paths require an approved sender and nonempty domain list')
+        parent = sender.rsplit('@', 1)[1]
+        for domain in domains:
+            if (not isinstance(domain, str) or len(domain) > 253
+                    or not domain.endswith('.' + parent)
+                    or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+                           for label in domain.split('.'))):
+                raise ValueError('Return paths must be exact lowercase subdomains of the sender domain')
 
 
 def main():
@@ -188,7 +236,9 @@ def main():
         return
     client = CloudflareKV(cloud_token, config['cloudflare_account_id'], config['kv_namespace_id'])
     result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
-                       args.url, token, dry_run=args.dry_run)
+                       args.url, token, dry_run=args.dry_run,
+                       return_path_domains=config.get('return_path_domains', {}),
+                       sender_policy=config.get('sender_policy', 'allowlist'))
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)
