@@ -11,6 +11,10 @@ mailbox installation or cutover.
 
 ## Verified flow
 
+October 18 extension: delivery now uses the private durable-journal adapter,
+retries the same source without another LMTP send, and verifies exactly one
+message via IMAP. See [delivery behavior and recovery limits](MAILBOX_DELIVERY_PILOT.md).
+
 `scripts/dovecot_pilot.py` starts Ubuntu Dovecot 2.4.2 on temporary loopback
 ports with disposable accounts and Maildir storage. It delivers a synthetic
 original MIME message through LMTP, then retrieves it through encrypted IMAP.

@@ -1,5 +1,18 @@
 # Project progress
 
+### Durable LMTP delivery pilot: 2026-10-18
+
+- PR #4 merged into main as `b11a492`. Added the next isolated delivery stage:
+  original-MIME preservation, durable source/envelope binding and LMTP receipts.
+  Confirmed retries skip sending; uncertain outcomes require reconciliation.
+- Full `make test` passed, including eight new crash/lost-reply, refusal,
+  source-conflict, recipient-separation and private-journal checks. Dovecot pilot
+  passed actual journaled delivery and one-message IMAP verification after retry,
+  preserving original HTML and two attachments.
+- No live delivery path or second mailbox view was activated. Submission still
+  uses the test discard sink. Canonical reconciliation, C API integration and
+  migration remain pending. See docs/MAILBOX_DELIVERY_PILOT.md.
+
 ### Combined integration branch: 2026-10-18
 
 - Combined the preserved local inbound/client improvements with PR #2 and the

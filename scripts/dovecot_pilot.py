@@ -18,6 +18,7 @@ import tempfile
 import time
 from email.message import EmailMessage
 from email import policy
+from mailbox_delivery import deliver
 
 ROOT = Path('/')
 
@@ -180,8 +181,18 @@ service auth {{
             message.add_attachment(b'first screenshot bytes',maintype='application',subtype='octet-stream',filename='one.bin')
             message.add_attachment(b'second screenshot bytes',maintype='application',subtype='octet-stream',filename='two.bin')
             raw=message.as_bytes(policy=policy.SMTP)
+            # Preserve the original MIME and journal final LMTP acceptance.
+            # Reopening the same journal for retry must not create a second copy.
+            receipt = deliver(base / 'delivery-journal', 'synthetic-pilot-1',
+                              'sender@example.com', 'pilot@hymecymeyseh.fun', raw,
+                              connect=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10))
+            assert receipt['state'] == 'delivered'
+            def no_resend():
+                raise AssertionError('Delivered retry attempted a second LMTP send')
+            assert deliver(base / 'delivery-journal', 'synthetic-pilot-1',
+                           'sender@example.com', 'pilot@hymecymeyseh.fun', raw,
+                           connect=no_resend) == receipt
             with smtplib.LMTP('127.0.0.1',lmtp_port,timeout=10) as delivery:
-                assert delivery.sendmail('sender@example.com',['pilot@hymecymeyseh.fun'],raw)=={}
                 delivery.mail('sender@example.com')
                 refused=delivery.rcpt('missing@hymecymeyseh.fun')
                 assert refused[0] >= 500, refused
@@ -213,7 +224,7 @@ service auth {{
                 client.select('INBOX')
                 assert client.search(None,'SEEN')[1]==[b'1']
                 assert any(b'Projects' in row for row in client.list()[1])
-            print('PASS: verified TLS, LMTP delivery, exact original MIME with HTML and two attachments, invalid-password rejection, account isolation, folders, read state, and submission SASL authentication socket.')
+            print('PASS: durable journaled LMTP delivery and duplicate-free retry, verified TLS, exact original MIME with HTML and two attachments, invalid-password rejection, account isolation, folders, read state, and submission SASL authentication socket.')
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())

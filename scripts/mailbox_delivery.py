@@ -1,0 +1,131 @@
+"""Isolated raw-MIME LMTP delivery with a durable attempt journal.
+
+Not wired into live polling, submission, or the C API. `connect` must create a
+trusted local LMTP connection. Uncertain attempts require operator reconciliation;
+they are never automatically resent. One source ID is bound to one recipient.
+"""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import smtplib
+import sqlite3
+import stat
+
+MAX_RAW = 25 * 1024 * 1024
+ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\Z")
+
+
+class ReconciliationRequired(RuntimeError):
+    """The previous attempt may have reached the mailbox; do not resend."""
+
+
+def private_file(path):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        os.close(fd)
+        raise ValueError('Journal files must be private regular files owned by this user')
+    return fd
+
+
+def deliver(directory, source_id, sender, recipient, raw, *, connect):
+    """Return a durable delivered receipt, or refuse an uncertain/rejected retry.
+
+    A fresh connection is supplied only after an attempt has been journaled.
+    Even connection failures are conservatively considered uncertain. A known
+    4xx refusal allows retry; a 5xx refusal remains rejected. A delivered retry
+    uses its saved receipt without contacting the mail server again.
+    """
+    if not isinstance(source_id, str) or not source_id or len(source_id) > 512 or '\0' in source_id:
+        raise ValueError('A nonempty bounded stable source ID is required')
+    if not ADDRESS.fullmatch(recipient) or (sender and not ADDRESS.fullmatch(sender)):
+        raise ValueError('Use ASCII envelope addresses without control characters')
+    if not isinstance(raw, bytes) or not raw or len(raw) > MAX_RAW:
+        raise ValueError('Original MIME must be nonempty bytes within 25 MiB')
+    # smtplib preserves bytes except dot-stuffing and a missing final CRLF.
+    # Require canonical SMTP input so the mailbox receives the original MIME.
+    remainder = raw.replace(b'\r\n', b'')
+    if not raw.endswith(b'\r\n') or b'\n' in remainder or b'\r' in remainder:
+        raise ValueError('Original SMTP MIME must use CRLF and end with CRLF')
+    digest = hashlib.sha256(raw).hexdigest()
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('Journal directory must be private and owned by this user')
+    lock = private_file(directory / 'delivery.lock')
+    try:
+        # Serialize journal decisions and network attempts across processes.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        db_path = directory / 'delivery.sqlite'
+        fd = private_file(db_path)
+        os.close(fd)
+        db = sqlite3.connect(db_path)
+        try:
+            db.execute('PRAGMA journal_mode=DELETE')
+            db.execute('PRAGMA synchronous=EXTRA')
+            db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
+                source_id TEXT NOT NULL, recipient TEXT NOT NULL,
+                sender TEXT NOT NULL, digest TEXT NOT NULL, raw BLOB NOT NULL,
+                state TEXT NOT NULL, PRIMARY KEY (source_id, recipient))''')
+            existing = db.execute('SELECT sender, digest, raw, state FROM deliveries '
+                                  'WHERE source_id=? AND recipient=?', (source_id, recipient)).fetchone()
+            if existing:
+                if existing[:3] != (sender, digest, raw):
+                    raise ValueError('Source ID conflicts with preserved original or envelope')
+                if existing[3] == 'delivered':
+                    return {'source_id': source_id, 'recipient': recipient,
+                            'sha256': digest, 'state': 'delivered'}
+                if existing[3] != 'ready':
+                    raise ReconciliationRequired('Prior delivery is ' + existing[3] + '; no retry sent')
+            else:
+                db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,?)',
+                           (source_id, recipient, sender, digest, raw, 'ready'))
+                db.commit()
+                # Persist the database directory entry before any network send.
+                sync_directory(directory)
+
+            def state(value):
+                db.execute('UPDATE deliveries SET state=? WHERE source_id=? AND recipient=?',
+                           (value, source_id, recipient))
+                db.commit()
+
+            state('attempted')
+            client = None
+            try:
+                client = connect()
+                refused = client.sendmail(sender, [recipient], raw)
+                if refused:
+                    raise smtplib.SMTPRecipientsRefused(refused)
+            except smtplib.SMTPRecipientsRefused as error:
+                codes = [entry[0] for entry in error.recipients.values()]
+                if codes and all(400 <= code < 600 for code in codes):
+                    state('rejected' if any(code >= 500 for code in codes) else 'ready')
+                raise
+            except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as error:
+                if 400 <= error.smtp_code < 600:
+                    state('rejected' if error.smtp_code >= 500 else 'ready')
+                raise
+            else:
+                # Persist success before QUIT: a disconnect on QUIT must not
+                # turn successful mailbox delivery into a retry.
+                state('delivered')
+                return {'source_id': source_id, 'recipient': recipient,
+                        'sha256': digest, 'state': 'delivered'}
+            finally:
+                if client is not None:
+                    client.close()
+        finally:
+            db.close()
+    finally:
+        os.close(lock)
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

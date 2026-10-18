@@ -15,6 +15,7 @@ test: build/mailbridge
 	python3 tests/local_access.py
 	python3 tests/client_links.py
 	python3 tests/submission_from_filter.py
+	python3 tests/mailbox_delivery.py
 test-submission-config:
 	python3 tests/submission_config.py
 test-dovecot-pilot:
