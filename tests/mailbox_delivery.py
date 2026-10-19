@@ -8,6 +8,7 @@ import smtplib
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     'delivery', Path(__file__).resolve().parents[1] / 'scripts/mailbox_delivery.py')
@@ -64,6 +65,55 @@ class DeliveryTests(unittest.TestCase):
         for changes in ({'raw': RAW + b'changed\r\n'}, {'sender': 'other@example.com'}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.deliver(**changes)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_directory_entries_are_synced_before_connect(self):
+        events = []
+        original = delivery.sync_directory
+        def synced(path):
+            original(path)
+            events.append(Path(path))
+        def connect():
+            self.assertIn(self.directory.parent, events)
+            self.assertIn(self.directory, events)
+            return Client(self.send)
+        with patch.object(delivery, 'sync_directory', side_effect=synced):
+            self.deliver(connect=connect)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_parent_sync_failure_prevents_send_and_retry_resyncs(self):
+        original = delivery.sync_directory
+        def failed(path):
+            if Path(path) == self.directory.parent:
+                raise OSError('Injected parent-directory sync failure')
+            original(path)
+        with patch.object(delivery, 'sync_directory', side_effect=failed):
+            with self.assertRaises(OSError):
+                self.deliver()
+        self.assertTrue(self.directory.exists())
+        self.assertEqual(self.sent, [])
+        # The directory now exists, but still needs syncing on retry.
+        with patch.object(delivery, 'sync_directory', wraps=original) as sync:
+            self.deliver()
+        self.assertIn((self.directory.parent,), [call.args for call in sync.call_args_list])
+
+    def test_database_directory_sync_failure_resumes_ready_without_duplicate(self):
+        original = delivery.sync_directory
+        def failed(path):
+            if Path(path) == self.directory:
+                raise OSError('Injected database-directory sync failure')
+            original(path)
+        with patch.object(delivery, 'sync_directory', side_effect=failed):
+            with self.assertRaises(OSError):
+                self.deliver()
+        self.assertEqual(self.sent, [])
+        with sqlite3.connect(self.directory / 'delivery.sqlite') as db:
+            self.assertEqual(db.execute('SELECT state FROM deliveries').fetchone(), ('ready',))
+        def connect():
+            self.assertIn((self.directory,), [call.args for call in sync.call_args_list])
+            return Client(self.send)
+        with patch.object(delivery, 'sync_directory', wraps=original) as sync:
+            self.deliver(connect=connect)
         self.assertEqual(len(self.sent), 1)
 
     def test_uncertain_acceptance_requires_reconciliation(self):

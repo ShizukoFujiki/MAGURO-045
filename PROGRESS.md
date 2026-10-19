@@ -1,5 +1,17 @@
 # Project progress
 
+### Delivery journal durability review fix: 2026-10-18
+
+- Fixed PR #5's missing parent-directory sync before mailbox delivery. Both
+  directory entries are synced on ready retries too, including recovery after
+  an earlier sync failure. Sync errors prevent a network attempt.
+- Added three regressions for sync-before-connect ordering and recovery from
+  parent/database-directory sync failures; all three failed before the fix.
+- Full `make test` passed, including all eleven delivery tests. The isolated
+  Dovecot pilot passed original-MIME preservation and duplicate-free retry.
+- This checks syscall ordering and injected I/O errors, not actual power loss.
+  The isolated pilot remains separate from live delivery and the C API.
+
 ### Durable LMTP delivery pilot: 2026-10-18
 
 - PR #4 merged into main as `b11a492`. Added the next isolated delivery stage:

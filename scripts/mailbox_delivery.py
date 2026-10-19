@@ -55,6 +55,9 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError('Journal directory must be private and owned by this user')
+    # Persist the journal directory's own entry. Do this even when it already
+    # exists: another attempt may have created it and failed before this fsync.
+    sync_directory(directory.parent)
     lock = private_file(directory / 'delivery.lock')
     try:
         # Serialize journal decisions and network attempts across processes.
@@ -84,8 +87,10 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
                 db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,?)',
                            (source_id, recipient, sender, digest, raw, 'ready'))
                 db.commit()
-                # Persist the database directory entry before any network send.
-                sync_directory(directory)
+
+            # Also cover a ready row left behind by an earlier directory-sync
+            # failure; retry must persist the database entry before connecting.
+            sync_directory(directory)
 
             def state(value):
                 db.execute('UPDATE deliveries SET state=? WHERE source_id=? AND recipient=?',

@@ -16,7 +16,9 @@ configuration in this module.
 Original bytes, SHA-256 digest, envelope and source identity are committed to a
 private SQLite journal before sending. The directory is owner-only; database
 and lock are mode 0600. SQLite uses rollback journaling and EXTRA synchronous
-commits; database-directory creation is synced before sending. An exclusive
+commits; both the parent containing the journal directory and the journal
+directory containing the database are synced before sending, including on retry
+after a failed sync. A sync failure prevents network delivery. An exclusive
 file lock serializes adapter attempts across processes.
 
 | State | Meaning and retry behavior |
@@ -50,9 +52,10 @@ make test
 make test-dovecot-pilot
 ```
 
-The eight portable tests passed for saved originals/receipts, conflicting source
+The eleven portable tests cover saved originals/receipts, conflicting source
 reuse, lost final replies, abrupt sender-process exit, temporary and permanent
-refusals, recipient separation, and invalid input rejection.
+refusals, recipient separation, invalid input rejection, pre-send directory-sync
+ordering and recovery from parent/database-directory sync failures.
 
 The Dovecot pilot also passed: it sends synthetic HTML and two attachments through
 the adapter, then reopens the journal and retries without opening another LMTP
