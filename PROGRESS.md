@@ -24,6 +24,25 @@
 - No live delivery path or second mailbox view was activated. Submission still
   uses the test discard sink. Canonical reconciliation, C API integration and
   migration remain pending. See docs/MAILBOX_DELIVERY_PILOT.md.
+### KV polling request reduction: 2026-10-20
+
+- Use full listing pages and avoid redundant fetch-pass receipt reads for locally
+  archived raw/metadata pairs. Cache remotely checked held/completed results for
+  up to one hour; policy, code, listing metadata or local state changes invalidate
+  cache entries. `--refresh` forces immediate remote checks.
+- Cache hits never authorize imports. Eligible/new messages retain remote byte,
+  authentication and acknowledgment checks; missing local receipts still recover.
+- Synthetic 101-message measurement: old cycle 2 lists plus 290 per-key reads;
+  optimized cold cycle 1 list plus 189 reads; cached cycle 1 list and zero reads.
+- Added eight request-budget/invalidation/recovery regressions. This reduces
+  repeated operations without upgrading Cloudflare or increasing poll frequency.
+- Full `make test`, Python compilation and whitespace checks passed. Installed
+  only the two tested scripts with a private rollback backup, retaining the
+  original credentials, screening rules and timer cadence.
+- Live verification: two dry runs each reused 101 cached results, made one list
+  and one receipt request, and reported zero errors without importing messages
+  or writing remote acknowledgments. A scheduled cycle also completed with
+  101 cache hits and zero errors in about two seconds.
 
 ### Combined integration branch: 2026-10-18
 
