@@ -37,13 +37,16 @@ The attempted boundary is conservative: even a connection failure requires
 review rather than guessing that retry is safe. A crash between mailbox
 acceptance and receipt commit also remains attempted. This is not a claim of
 general exactly-once delivery across independent mailbox and journal transactions.
-Automatic reconciliation against the canonical mailbox is not implemented yet.
+Evidence-based reconciliation is now available in the isolated pilot for marked
+attempts; see [recovery rules and verification](MAILBOX_RECONCILIATION.md).
 Do not reset an uncertain record or generate a new source ID to force a retry;
 first establish whether the original reached the mailbox.
 
 MIME must be nonempty, at most 25 MiB, CRLF-formatted and CRLF-terminated.
 Unsupported framing is rejected instead of silently rewriting the original.
-Neither MIME conversion nor attachment extraction occurs in this adapter.
+Neither MIME conversion nor attachment extraction occurs in this adapter. New
+deliveries prepend a journal-generated trace header while preserving original
+bytes. A sender-supplied `X-Mailbridge-Delivery-ID` header is rejected.
 
 ## Validation
 
@@ -52,10 +55,12 @@ make test
 make test-dovecot-pilot
 ```
 
-The eleven portable tests cover saved originals/receipts, conflicting source
+The twelve portable delivery tests cover saved originals/receipts, conflicting source
 reuse, lost final replies, abrupt sender-process exit, temporary and permanent
 refusals, recipient separation, invalid input rejection, pre-send directory-sync
-ordering and recovery from parent/database-directory sync failures.
+ordering, recovery from parent/database-directory sync failures, and populated
+legacy-journal migration. Eight additional reconciliation tests cover recovery
+evidence and cases where an uncertain state must be retained.
 
 The Dovecot pilot also passed: it sends synthetic HTML and two attachments through
 the adapter, then reopens the journal and retries without opening another LMTP
@@ -66,8 +71,9 @@ checks pass. All artifacts are removed with the private temporary directory.
 ## Remaining integration
 
 The journal is delivery bookkeeping and retained input, not another user-visible
-mailbox. No second live mailbox view is activated. Next work is canonical mailbox
-reconciliation and account-scoped C API access to the same IMAP backend, followed
+mailbox. No second live mailbox view is activated. The isolated reconciliation
+extension confirms existing marked deliveries without resending. Next work is
+account-scoped C API access to the same IMAP backend, followed
 by reviewed raw-archive polling/acknowledgment integration and historical migration.
 The current Cloudflare/C-store importer is unchanged; do not run both delivery
 paths for an actual mailbox without a migration plan.

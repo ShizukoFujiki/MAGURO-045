@@ -19,6 +19,7 @@ import time
 from email.message import EmailMessage
 from email import policy
 from mailbox_delivery import deliver
+from mailbox_reconcile import reconcile
 
 ROOT = Path('/')
 
@@ -224,7 +225,52 @@ service auth {{
                 client.select('INBOX')
                 assert client.search(None,'SEEN')[1]==[b'1']
                 assert any(b'Projects' in row for row in client.list()[1])
-            print('PASS: durable journaled LMTP delivery and duplicate-free retry, verified TLS, exact original MIME with HTML and two attachments, invalid-password rejection, account isolation, folders, read state, and submission SASL authentication socket.')
+            # Simulate losing final acceptance after the mailbox actually stores
+            # a second source. The adapter must leave its journal uncertain.
+            class LostFinalReply:
+                def __init__(self):
+                    self.client = smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10)
+                def sendmail(self, sender, recipients, wire):
+                    assert self.client.sendmail(sender, recipients, wire) == {}
+                    raise smtplib.SMTPServerDisconnected('Simulated final acceptance loss')
+                def close(self):
+                    self.client.close()
+            try:
+                deliver(base / 'delivery-journal', 'synthetic-uncertain-2',
+                        'sender@example.com', 'pilot@hymecymeyseh.fun', raw,
+                        connect=LostFinalReply)
+            except smtplib.SMTPServerDisconnected:
+                pass
+            else:
+                raise AssertionError('Uncertain delivery unexpectedly returned success')
+
+            def account_imap():
+                client = LocalTLS('postoffice.hymecymeyseh.fun', imap_port,
+                                  ssl_context=context, timeout=10)
+                client.login('pilot@hymecymeyseh.fun', password)
+                return client
+            with account_imap() as client:
+                assert client.select('INBOX')[1] == [b'2']
+                result, uids = client.uid('SEARCH', None, 'ALL')
+                assert result == 'OK'
+                moved = uids[0].split()[-1]
+                assert client.uid('COPY', moved, 'Projects')[0] == 'OK'
+                assert client.uid('STORE', moved, '+FLAGS.SILENT', r'(\Deleted)')[0] == 'OK'
+                assert client.expunge()[0] == 'OK'
+
+            recovered = reconcile(base / 'delivery-journal', 'synthetic-uncertain-2',
+                                  'pilot@hymecymeyseh.fun', account='pilot@hymecymeyseh.fun',
+                                  connect=account_imap)
+            assert recovered['state'] == 'delivered'
+            assert 'Projects' in recovered['evidence']['mailbox']
+            assert deliver(base / 'delivery-journal', 'synthetic-uncertain-2',
+                           'sender@example.com', 'pilot@hymecymeyseh.fun', raw,
+                           connect=no_resend)['state'] == 'delivered'
+            with account_imap() as client:
+                assert client.select('INBOX')[1] == [b'1']
+                assert client.select('Projects')[1] == [b'1']
+                assert client.search(None, 'UNSEEN')[1] == [b'1'], 'Recovery marked message read'
+            print('PASS: journaled LMTP delivery, duplicate-free retry, moved-folder recovery after simulated final-reply loss, unchanged read state, verified TLS, original MIME with HTML/two attachments, account isolation, and SASL authentication.')
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())
