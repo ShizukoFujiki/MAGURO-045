@@ -20,6 +20,41 @@ from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pendi
 from import_eml import ADDRESS, LIMIT, import_message, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
+CACHE_SECONDS = 3600
+
+
+def cache_policy(senders, not_before, return_path_domains, sender_policy):
+    """Invalidate decisions when either screening inputs or implementation change."""
+    policy = json.dumps([sorted(senders), not_before.isoformat(),
+                         return_path_domains or {}, sender_policy], sort_keys=True).encode()
+    code = b''.join((ROOT / 'scripts' / name).read_bytes() for name in (
+        'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py'))
+    return hashlib.sha256(policy + code).hexdigest()
+
+
+def cache_tag(path, digest, policy_key, metadata):
+    sidecars = []
+    for suffix in ('.ack.json', '.screen.json'):
+        sidecar = path.with_suffix(suffix)
+        try:
+            sidecars.append(hashlib.sha256(private_bytes(sidecar, 65536)).hexdigest())
+        except FileNotFoundError:
+            sidecars.append(None)
+    return hashlib.sha256(json.dumps([digest, policy_key, metadata, sidecars],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def cached_status(path, tag, now):
+    try:
+        record = json.loads(private_bytes(path, 4096))
+        age = (now - timestamp(record['checked_at'])).total_seconds()
+        if (record.get('version') == 1 and record.get('tag') == tag
+                and record.get('status') in ('processed', 'held')
+                and 0 <= age < CACHE_SECONDS):
+            return record['status']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def timestamp(value):
@@ -126,16 +161,18 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
 
 
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
-              return_path_domains=None, sender_policy='allowlist'):
+              return_path_domains=None, sender_policy='allowlist', refresh=False):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0}
+    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
     try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Another inbound poll is already running') from None
-        fetch_pending(client, spool, limit)
+        listed = {}
+        fetch_pending(client, spool, limit, listed=listed)
+        policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy)
         for path in sorted(spool.glob('*.eml')):
             key = 'pending/' + path.name
             if not KEY.fullmatch(key):
@@ -143,6 +180,29 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
             try:
                 raw = private_bytes(path, MAX_RAW)
                 digest = hashlib.sha256(raw).hexdigest()
+                cache_path = path.with_suffix('.poll-cache.json')
+                now = datetime.now(timezone.utc)
+                tag = cache_tag(path, digest, policy_key, listed.get(key))
+                status = None if refresh or key not in listed else cached_status(cache_path, tag, now)
+                if status:
+                    # A cache hit only skips previously completed/held work. It
+                    # never grants permission to import a message.
+                    counts[status] += 1
+                    counts['cached'] += 1
+                    continue
+                # A failed explicit refresh must not leave a fresh old cache
+                # eligible to hide the error on the following normal poll.
+                cache_path.unlink(missing_ok=True)
+
+                def remember(status):
+                    # Missing local receipts still need recovery; don't cache
+                    # their absence (notably during read-only dry runs).
+                    if status == 'processed' and not path.with_suffix('.ack.json').exists():
+                        return
+                    save_receipt(cache_path, {'version': 1, 'status': status,
+                        'tag': cache_tag(path, digest, policy_key, listed.get(key)),
+                        'checked_at': datetime.now(timezone.utc).isoformat()})
+
                 receipt = read_receipt(client, key)
                 if receipt is not None:
                     if receipt['source_key'] != digest:
@@ -150,12 +210,14 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
                         acknowledge(client, path, receipt['message_id'], url, token)
+                    remember('processed')
                     counts['processed'] += 1
                     continue
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
                     acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
+                    remember('processed')
                     counts['processed'] += 1
                     continue
                 # Sidecars and list metadata are not authorization. Re-read from KV
@@ -168,6 +230,7 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                             'checked_at': datetime.now(timezone.utc).isoformat()}
                 save_receipt(path.with_suffix('.screen.json'), decision)
                 if reason != 'eligible':
+                    remember('held')
                     counts['held'] += 1
                     continue
                 counts['eligible'] += 1
@@ -224,6 +287,8 @@ def main():
     parser.add_argument('--url', default='http://127.0.0.1:8787')
     parser.add_argument('--dry-run', action='store_true', help='Fetch and save screening decisions, without importing or acknowledging')
     parser.add_argument('--check-config', action='store_true')
+    parser.add_argument('--refresh', action='store_true',
+                        help='Bypass the one-hour completed/held cache and revalidate remotely')
     args = parser.parse_args()
     os.umask(0o077)
     config = load_config(args.config)
@@ -238,7 +303,7 @@ def main():
     result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
                        args.url, token, dry_run=args.dry_run,
                        return_path_domains=config.get('return_path_domains', {}),
-                       sender_policy=config.get('sender_policy', 'allowlist'))
+                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh)
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)

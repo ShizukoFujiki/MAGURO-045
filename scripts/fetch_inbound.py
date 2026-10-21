@@ -75,28 +75,32 @@ def exclusive_write(path, data):
         os.fsync(output.fileno())
 
 
-def fetch_pending(client, spool, limit=100):
+def fetch_pending(client, spool, limit=100, *, listed=None):
     prepare_spool(spool)
     if limit < 1 or limit > 1000:
         raise ValueError('Limit must be between 1 and 1000')
     copied = []
     cursor = None
     while len(copied) < limit:
-        page = client.list_keys(prefix='pending/', cursor=cursor, limit=min(1000, limit - len(copied)))
+        # The limit bounds downloads, not the listing page. Small pages repeatedly
+        # enumerate already archived keys and consume the separate list quota.
+        page = client.list_keys(prefix='pending/', cursor=cursor, limit=1000)
         for item in page.get('keys', []):
             match = KEY.fullmatch(item.get('name', ''))
             if not match:
                 continue
             ident = match.group(1)
             key = item['name']
-            if read_receipt(client, key) is not None:
-                continue
+            if listed is not None:
+                listed[key] = item.get('metadata', {})
             raw_path = spool / f'{ident}.eml'
             meta_path = spool / f'{ident}.json'
             if raw_path.is_symlink() or meta_path.is_symlink():
                 raise ValueError(f'Review spool contains an unexpected symbolic link: {ident}')
             raw_exists = raw_path.exists()
             if raw_exists and meta_path.exists():
+                continue
+            if read_receipt(client, key) is not None:
                 continue
             if raw_exists:
                 info = raw_path.lstat()

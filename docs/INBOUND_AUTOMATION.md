@@ -171,6 +171,50 @@ message ID. A cloud receipt with a missing local receipt is verified against the
 C store before the local receipt is reconstructed. Historical imports without
 source keys require manual acknowledgment using their known message IDs.
 
-This initial version targets the two small personal inboxes. Each cycle scans
-retained keys and the local spool; large archives need pagination checkpoints,
-retention planning and API quota monitoring before increasing volume.
+## Reducing KV operations
+
+Listing uses 1,000-key pages independently of the per-cycle download limit.
+Already fetched local raw/metadata pairs do not need a receipt read during the
+fetch pass. The poller then caches remotely checked completed or held results
+for at most one hour in private `.poll-cache.json` sidecars. New mail is still
+discovered at the existing five-minute cadence; this cache adds no delay to a
+new key. Eligible messages are never authorized by cache or listing metadata:
+their remote bytes, envelope, screening and import acknowledgment are checked
+through the existing path.
+
+The cache binds local raw bytes, receipt/screen sidecars, observed list metadata,
+screening configuration and source-code hashes. Changes, missing local receipts,
+invalid/future-dated caches and expiry trigger remote checks. A remote value
+changed without corresponding metadata may take up to an hour to be noticed for
+completed/held records. Failed explicit refreshes invalidate old caches so that
+the next normal cycle retries rather than hiding the failure. Originals and
+remote acknowledgment receipts are not deleted or rewritten by caching.
+
+To bypass the cache immediately, for example after restore or a suspected
+remote change:
+
+```sh
+python3 scripts/poll_inbound.py --refresh --dry-run
+```
+
+Dry runs may write local screening/cache state, but do not import mail or write
+remote acknowledgments. Counters include `cached`; these messages also count as
+`processed` or `held`. The existing operator review command always performs its
+own remote verification and does not depend on this cache.
+
+A deterministic test of 101 unchanged archived messages (57 processed, 44 held)
+measured the old cycle at 2 list calls and 290 per-key reads. The optimized cold
+cycle uses 1 list and 189 per-key reads; a subsequent cached cycle uses 1 list
+and zero per-key reads. Hourly checks and new arrivals still consume operations;
+these figures are a test workload, not account-wide usage measurements.
+
+On October 20, after the two-script update and cache warm-up, two counted live
+dry runs each made one list plus one receipt request, reused 101 cached results
+and reported zero errors. Keys acknowledged remotely but lacking a local raw/
+metadata pair still need a receipt lookup during fetching, accounting for the
+extra read in this live workload. No mail was imported or remotely acknowledged
+by these dry runs. A private copy of the previous scripts was retained under
+the live checkout's ignored `.runtime/kv-polling-backup-*` directory for rollback.
+
+Large archives still need pagination checkpoints, retention planning and quota
+monitoring. No billing plan change or shorter timer interval is required here.
