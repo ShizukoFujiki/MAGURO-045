@@ -15,13 +15,15 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <time.h>
 
 #define HEADER_MAX 8192
 #define BODY_MAX (16 * 1024 * 1024)
-static int store;
+static int store = -1;
 static const char *token;
+static const char *mailbox_socket;
 static volatile sig_atomic_t stopping;
 static void stop(int sig) { (void)sig; stopping = 1; }
 static bool write_all(int fd, const void *data, size_t n) {
@@ -48,6 +50,74 @@ static bool valid_id(const char *s) {
     for (size_t i = 0; i < 32; i++)
         if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
     return true;
+}
+
+/* Explicit isolated mode: the private adapter owns per-account authentication.
+ * It returns framed responses, never HTTP headers or a selectable account.
+ * No request in this mode reaches the legacy shared-token message store. */
+#define MAILBOX_MAX (25 * 1024 * 1024 + 65536)
+static bool read_all(int fd, void *data, size_t n) {
+    char *p = data;
+    while (n) {
+        ssize_t k = read(fd, p, n);
+        if (k < 0 && errno == EINTR && !stopping) continue;
+        if (k <= 0) return false;
+        p += k; n -= (size_t)k;
+    }
+    return true;
+}
+static bool mailbox_authorization(const char *value, char auth[257]) {
+    if (strncmp(value, "Bearer ", 7)) return false;
+    value += 7;
+    size_t n = strlen(value);
+    if (n < 32 || n > 256) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!isalnum((unsigned char)value[i]) && value[i] != '_' && value[i] != '-') return false;
+    memcpy(auth, value, n + 1); return true;
+}
+static void mailbox_route(int c, const char *method, const char *path, const char *auth) {
+    if (strcmp(method, "GET")) { error_response(c, 405, "Read-only mailbox pilot\n"); return; }
+    bool raw = false;
+    if (strcmp(path, "/v1/mailbox/messages")) {
+        const char *prefix = "/v1/mailbox/messages/";
+        size_t n = strlen(prefix);
+        char id[33];
+        if (strncmp(path, prefix, n) || strlen(path + n) != 36 || strcmp(path + n + 32, "/raw")) {
+            error_response(c, 404, "Not found\n"); return;
+        }
+        memcpy(id, path + n, 32); id[32] = 0;
+        if (!valid_id(id)) { error_response(c, 404, "Not found\n"); return; }
+        raw = true;
+    }
+    struct stat st;
+    if (lstat(mailbox_socket, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 0077)) {
+        error_response(c, 502, "Mailbox adapter unavailable\n"); return;
+    }
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) { error_response(c, 502, "Mailbox adapter unavailable\n"); return; }
+    struct timeval timeout = {15, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+    struct sockaddr_un addr = {0}; addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, mailbox_socket, strlen(mailbox_socket) + 1);
+    uint32_t auth_len = htonl((uint32_t)strlen(auth)), path_len = htonl((uint32_t)strlen(path));
+    uint32_t code, size;
+    bool ok = connect(s, (struct sockaddr *)&addr, sizeof addr) == 0 &&
+        write_all(s, &auth_len, 4) && write_all(s, auth, strlen(auth)) &&
+        write_all(s, &path_len, 4) && write_all(s, path, strlen(path)) &&
+        read_all(s, &code, 4) && read_all(s, &size, 4);
+    if (!ok) { close(s); error_response(c, 502, "Mailbox adapter unavailable\n"); return; }
+    code = ntohl(code); size = ntohl(size);
+    if ((code != 200 && code != 401 && code != 404 && code != 413 && code != 503) || size > MAILBOX_MAX) {
+        close(s); error_response(c, 502, "Invalid mailbox adapter response\n"); return;
+    }
+    char *body = malloc(size ? size : 1);
+    if (!body) { close(s); error_response(c, 500, "Out of memory\n"); return; }
+    ok = read_all(s, body, size); close(s);
+    if (ok) respond(c, (int)code, code == 200 ? (raw ? "message/rfc822" : "application/json") :
+                    "text/plain; charset=utf-8", body, size);
+    else error_response(c, 502, "Incomplete mailbox adapter response\n");
+    free(body);
 }
 /* Header values are restricted to JSON-safe ASCII. Clients percent-encode titles. */
 struct envelope { char from[255], to[255], subject[2048], reply[33], filename[768], source_key[65]; bool present[5], source_key_present; };
@@ -445,6 +515,7 @@ static void handle(int c) {
     }
     struct envelope env = {0};
     bool auth = false, seen_auth = false, seen_length = false;
+    char mailbox_auth[257] = {0};
     size_t length = 0;
     char *line = line_end + 2;
     while (*line && strncmp(line, "\r\n", 2)) {
@@ -476,7 +547,8 @@ static void handle(int c) {
         }
         if (!strcasecmp(line, "Authorization")) {
             if (seen_auth) { error_response(c, 400, "Duplicate authorization\n"); return; }
-            seen_auth = true; auth = authorized(value);
+            seen_auth = true;
+            auth = mailbox_socket ? mailbox_authorization(value, mailbox_auth) : authorized(value);
         } else if (!strcasecmp(line, "Content-Length")) {
             if (seen_length || !*value) { error_response(c, 400, "Invalid length\n"); return; }
             seen_length = true;
@@ -491,6 +563,13 @@ static void handle(int c) {
         line = end + 2;
     }
     if (!auth) { error_response(c, 401, "Unauthorized\n"); return; }
+    if (mailbox_socket) {
+        if (length || env.source_key_present || env.present[0] || env.present[1] ||
+            env.present[2] || env.present[3] || env.present[4]) {
+            error_response(c, 400, "Mailbox selector, metadata and request bodies unsupported\n"); return;
+        }
+        mailbox_route(c, method, path, mailbox_auth); return;
+    }
     if ((!strcmp(method, "POST") || !strcmp(method, "PUT")) && !seen_length) {
         error_response(c, 411, "Content-Length required\n"); return;
     }
@@ -505,13 +584,23 @@ static void handle(int c) {
     route(c, method, path, body, length, &env); free(body);
 }
 int main(int argc, char **argv) {
-    if (argc != 3) { fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT (MAILBRIDGE_TOKEN required)\n", argv[0]); return 1; }
+    bool pilot = argc == 4 && !strcmp(argv[1], "--mailbox-pilot");
+    if (argc != 3 && !pilot) { fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT or --mailbox-pilot SOCKET PORT\n", argv[0]); return 1; }
+    if (pilot) {
+        mailbox_socket = argv[2];
+        if (mailbox_socket[0] != '/' || strlen(mailbox_socket) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+            fprintf(stderr, "Use a short absolute private adapter socket path\n"); return 1;
+        }
+    } else {
     token = getenv("MAILBRIDGE_TOKEN");
     if (!token || strlen(token) < 32 || strlen(token) > 256) { fprintf(stderr, "Set MAILBRIDGE_TOKEN to 32-256 non-whitespace ASCII characters\n"); return 1; }
     for (const char *p = token; *p; p++) if (*p < 33 || *p > 126) return 1;
-    char *end; long port = strtol(argv[2], &end, 10);
-    if (!*argv[2] || *end || port < 1024 || port > 65535) { fprintf(stderr, "Port must be 1024-65535\n"); return 1; }
+    }
+    const char *port_text = argv[pilot ? 3 : 2];
+    char *end; long port = strtol(port_text, &end, 10);
+    if (!*port_text || *end || port < 1024 || port > 65535) { fprintf(stderr, "Port must be 1024-65535\n"); return 1; }
     umask(0077);
+    if (!pilot) {
     if (mkdir(argv[1], 0700) && errno != EEXIST) { perror("mkdir"); return 1; }
     store = open(argv[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
@@ -522,6 +611,7 @@ int main(int argc, char **argv) {
     struct flock exclusive = {0}; exclusive.l_type = F_WRLCK; exclusive.l_whence = SEEK_SET;
     if (lock < 0 || fcntl(lock, F_SETLK, &exclusive)) {
         fprintf(stderr, "Data directory is locked or unavailable\n"); return 1;
+    }
     }
     struct sigaction sa = {0}; sa.sa_handler = stop; sigemptyset(&sa.sa_mask);
     sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); signal(SIGPIPE, SIG_IGN);
@@ -540,5 +630,5 @@ int main(int argc, char **argv) {
         setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
         handle(c); close(c);
     }
-    close(s); close(store); return 0;
+    close(s); if (store >= 0) close(store); return 0;
 }

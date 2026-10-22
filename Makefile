@@ -18,9 +18,10 @@ test: build/mailbridge
 	python3 tests/submission_from_filter.py
 	python3 tests/mailbox_delivery.py
 	python3 tests/mailbox_reconcile.py
+	python3 tests/mailbox_api.py
 test-submission-config:
 	python3 tests/submission_config.py
-test-dovecot-pilot:
+test-dovecot-pilot: build/mailbridge
 	python3 scripts/dovecot_pilot.py
 clean:
 	rm -rf build

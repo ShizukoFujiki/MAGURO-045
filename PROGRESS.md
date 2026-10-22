@@ -1,5 +1,20 @@
 # Project progress
 
+### Read-only C API / shared mailbox pilot: 2026-10-22
+
+- Added an explicit isolated C API mode backed by a private Unix-socket adapter
+  and hostname-verified TLS IMAP. Independent API credentials select their
+  configured accounts; the legacy shared token/store is inaccessible in this mode.
+- Journal-marked deliveries have stable API IDs across folder moves. Reads fetch
+  actual IMAP MIME, reflect deletion, and preserve unread state. Ambiguous or
+  unavailable evidence fails closed without returning journal/legacy-store mail.
+- Full `make test` passed, including six API tests. The real disposable Dovecot
+  test passed the complete C HTTP/adapter/IMAP flow with account isolation,
+  original HTML/two attachments, moves, deletion and unchanged unread state.
+- This remains a bounded, read-only pilot; arbitrary-mail discovery, writes,
+  migration and production hardening are pending. No live service was changed.
+  See docs/C_API_MAILBOX_PILOT.md for commands, credential handling and limits.
+
 ### Uncertain delivery reconciliation pilot: 2026-10-21
 
 - Added journal-generated delivery markers and read-only IMAP reconciliation

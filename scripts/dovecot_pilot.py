@@ -20,6 +20,7 @@ from email.message import EmailMessage
 from email import policy
 from mailbox_delivery import deliver
 from mailbox_reconcile import reconcile
+from mailbox_api_pilot import exercise as exercise_mailbox_api
 
 ROOT = Path('/')
 
@@ -271,6 +272,11 @@ service auth {{
                 assert client.select('Projects')[1] == [b'1']
                 assert client.search(None, 'UNSEEN')[1] == [b'1'], 'Recovery marked message read'
             print('PASS: journaled LMTP delivery, duplicate-free retry, moved-folder recovery after simulated final-reply loss, unchanged read state, verified TLS, original MIME with HTML/two attachments, account isolation, and SASL authentication.')
+            exercise_mailbox_api(base, {
+                'host': 'postoffice.hymecymeyseh.fun', 'connect_host': '127.0.0.1',
+                'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
+                {'pilot@hymecymeyseh.fun': password,
+                 'other@hymecymeyseh.fun': other_password}, raw)
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())
