@@ -1,5 +1,20 @@
 # Project progress
 
+### Uncertain delivery reconciliation pilot: 2026-10-21
+
+- Added journal-generated delivery markers and read-only IMAP reconciliation
+  across folders. Exactly one token/original-MIME match can confirm an attempted
+  delivery; absence, duplicates, mismatches and errors never authorize resend.
+- Legacy journal schema is extended without guessing outcomes for unmarked
+  uncertain attempts. Evidence stores folder, UIDVALIDITY and UID atomically
+  with the delivered state; these are observed locations, not permanent API IDs.
+- Full `make test` passed, including eight new recovery tests and twelve delivery
+  tests. Real isolated Dovecot pilot passed simulated confirmation-loss recovery
+  after a folder move, preserving original HTML/attachments and unread state,
+  and proving retry opens no new LMTP connection.
+- No live-mail deployment, Worker change or C API backend cutover. Account-scoped
+  C API/shared-backend access remains next. See docs/MAILBOX_RECONCILIATION.md.
+
 ### Delivery journal durability review fix: 2026-10-18
 
 - Fixed PR #5's missing parent-directory sync before mailbox delivery. Both

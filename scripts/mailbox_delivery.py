@@ -2,7 +2,7 @@
 
 Not wired into live polling, submission, or the C API. `connect` must create a
 trusted local LMTP connection. Uncertain attempts require operator reconciliation;
-they are never automatically resent. One source ID is bound to one recipient.
+they are never automatically resent. Each source/recipient pair binds one original.
 """
 import fcntl
 import hashlib
@@ -12,17 +12,19 @@ import re
 import smtplib
 import sqlite3
 import stat
+import uuid
 
 MAX_RAW = 25 * 1024 * 1024
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\Z")
+DELIVERY_HEADER = 'X-Mailbridge-Delivery-ID'
 
 
 class ReconciliationRequired(RuntimeError):
     """The previous attempt may have reached the mailbox; do not resend."""
 
 
-def private_file(path):
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+def private_file(path, *, create=True):
+    fd = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0) | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         os.close(fd)
@@ -49,6 +51,8 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
     remainder = raw.replace(b'\r\n', b'')
     if not raw.endswith(b'\r\n') or b'\n' in remainder or b'\r' in remainder:
         raise ValueError('Original SMTP MIME must use CRLF and end with CRLF')
+    if re.search(rb'(?im)^x-mailbridge-delivery-id[ \t]*:', raw.split(b'\r\n\r\n', 1)[0]):
+        raise ValueError('Original MIME contains a reserved delivery header')
     digest = hashlib.sha256(raw).hexdigest()
     directory = Path(directory)
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -73,7 +77,10 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
                 source_id TEXT NOT NULL, recipient TEXT NOT NULL,
                 sender TEXT NOT NULL, digest TEXT NOT NULL, raw BLOB NOT NULL,
                 state TEXT NOT NULL, PRIMARY KEY (source_id, recipient))''')
-            existing = db.execute('SELECT sender, digest, raw, state FROM deliveries '
+            if 'delivery_id' not in {row[1] for row in db.execute('PRAGMA table_info(deliveries)')}:
+                db.execute('ALTER TABLE deliveries ADD COLUMN delivery_id TEXT')
+                db.commit()
+            existing = db.execute('SELECT sender, digest, raw, state, delivery_id FROM deliveries '
                                   'WHERE source_id=? AND recipient=?', (source_id, recipient)).fetchone()
             if existing:
                 if existing[:3] != (sender, digest, raw):
@@ -83,9 +90,15 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
                             'sha256': digest, 'state': 'delivered'}
                 if existing[3] != 'ready':
                     raise ReconciliationRequired('Prior delivery is ' + existing[3] + '; no retry sent')
+                delivery_id = existing[4] or uuid.uuid4().hex
+                db.execute('UPDATE deliveries SET delivery_id=? WHERE source_id=? AND recipient=?',
+                           (delivery_id, source_id, recipient))
+                db.commit()
             else:
-                db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,?)',
-                           (source_id, recipient, sender, digest, raw, 'ready'))
+                delivery_id = uuid.uuid4().hex
+                db.execute('INSERT INTO deliveries '
+                           '(source_id,recipient,sender,digest,raw,state,delivery_id) VALUES (?,?,?,?,?,?,?)',
+                           (source_id, recipient, sender, digest, raw, 'ready', delivery_id))
                 db.commit()
 
             # Also cover a ready row left behind by an earlier directory-sync
@@ -101,7 +114,7 @@ def deliver(directory, source_id, sender, recipient, raw, *, connect):
             client = None
             try:
                 client = connect()
-                refused = client.sendmail(sender, [recipient], raw)
+                refused = client.sendmail(sender, [recipient], wire_message(raw, delivery_id))
                 if refused:
                     raise smtplib.SMTPRecipientsRefused(refused)
             except smtplib.SMTPRecipientsRefused as error:
@@ -134,3 +147,10 @@ def sync_directory(directory):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def wire_message(raw, delivery_id):
+    """Add a journal-generated trace header without changing original MIME bytes."""
+    if not isinstance(delivery_id, str) or not re.fullmatch(r'[0-9a-f]{32}', delivery_id):
+        raise ValueError('Delivery ID must be a journal-generated token')
+    return (DELIVERY_HEADER + ': ' + delivery_id + '\r\n').encode('ascii') + raw

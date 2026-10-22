@@ -1,5 +1,6 @@
 """Delivery retries, uncertainty and restart recovery against a real journal."""
 import hashlib
+from contextlib import closing
 import importlib.util
 import multiprocessing
 import os
@@ -53,8 +54,11 @@ class DeliveryTests(unittest.TestCase):
         first = self.deliver()
         self.assertEqual(first['sha256'], hashlib.sha256(RAW).hexdigest())
         self.assertEqual(first, self.deliver(connect=lambda: self.fail('Unexpected resend')))
-        self.assertEqual(self.sent, [('sender@example.com', [RECIPIENT], RAW)])
-        with sqlite3.connect(self.directory / 'delivery.sqlite') as db:
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][:2], ('sender@example.com', [RECIPIENT]))
+        self.assertTrue(self.sent[0][2].endswith(RAW))
+        self.assertTrue(self.sent[0][2].startswith(b'X-Mailbridge-Delivery-ID: '))
+        with closing(sqlite3.connect(self.directory / 'delivery.sqlite')) as db:
             self.assertEqual(db.execute('SELECT raw,state FROM deliveries').fetchone(),
                              (RAW, 'delivered'))
         self.assertEqual((self.directory.stat().st_mode & 0o777), 0o700)
@@ -107,7 +111,7 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.deliver()
         self.assertEqual(self.sent, [])
-        with sqlite3.connect(self.directory / 'delivery.sqlite') as db:
+        with closing(sqlite3.connect(self.directory / 'delivery.sqlite')) as db:
             self.assertEqual(db.execute('SELECT state FROM deliveries').fetchone(), ('ready',))
         def connect():
             self.assertIn((self.directory,), [call.args for call in sync.call_args_list])
@@ -161,8 +165,39 @@ class DeliveryTests(unittest.TestCase):
         self.deliver(recipient='other@hymecymeyseh.fun')
         self.assertEqual(len(self.sent), 2)
 
+    def test_legacy_journal_preserves_ready_delivered_and_uncertain_states(self):
+        self.directory.mkdir(mode=0o700)
+        for old_state in ('ready', 'delivered', 'attempted'):
+            folder = self.directory / old_state
+            folder.mkdir(mode=0o700)
+            database = folder / 'delivery.sqlite'
+            fd = os.open(database, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            os.close(fd)
+            with closing(sqlite3.connect(database)) as db:
+                db.execute('CREATE TABLE deliveries (source_id TEXT,recipient TEXT,sender TEXT,'
+                           'digest TEXT,raw BLOB,state TEXT,PRIMARY KEY(source_id,recipient))')
+                db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,?)',
+                           ('archive-1', RECIPIENT, 'sender@example.com',
+                            hashlib.sha256(RAW).hexdigest(), RAW, old_state))
+                db.commit()
+            with self.subTest(state=old_state):
+                if old_state == 'attempted':
+                    with self.assertRaises(delivery.ReconciliationRequired):
+                        self.deliver(directory=folder)
+                elif old_state == 'delivered':
+                    self.assertEqual(self.deliver(directory=folder,
+                        connect=lambda: self.fail('Confirmed legacy mail must not resend'))['state'], 'delivered')
+                else:
+                    self.assertEqual(self.deliver(directory=folder)['state'], 'delivered')
+            with closing(sqlite3.connect(database)) as db:
+                row = db.execute('SELECT state,raw,delivery_id FROM deliveries').fetchone()
+            self.assertEqual(row[:2], ('attempted' if old_state == 'attempted' else 'delivered', RAW))
+            self.assertEqual(row[2] is not None, old_state == 'ready')
+        self.assertEqual(len(self.sent), 1)
+
     def test_unsafe_input_never_connects(self):
         for changes in ({'raw': b'bare\n'}, {'raw': b'no ending'},
+                        {'raw': b'X-Mailbridge-Delivery-ID: forged\r\n' + RAW},
                         {'recipient': 'victim@example.com\r\nRCPT TO:<other@example.com>'}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.deliver(connect=lambda: self.fail('Unexpected connection'), **changes)
