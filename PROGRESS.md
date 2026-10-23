@@ -1,5 +1,17 @@
 # Project progress
 
+### Shared mailbox migration planning: 2026-10-23
+
+- Inspected legacy storage and archive/acknowledgment code. Documented a phased
+  migration plan separating original-MIME imports from locally composed exports,
+  held mail and unresolved evidence. Historical IMAP dates are not currently
+  preserved by the LMTP pilot.
+- Defined the next implementation as an offline inventory, followed by disposable
+  replay/restore rehearsal and a separately reviewed single-writer ingress handoff.
+  Pagination, acknowledgment changes and recovery are prerequisites to cutover.
+- Design only: no migration tool, live mail movement or administrator action.
+  See docs/MAILBOX_MIGRATION_PLAN.md.
+
 ### Mailbox API HTTP caching: 2026-10-23
 
 - Added `Cache-Control: no-store` to every isolated mailbox-mode response,

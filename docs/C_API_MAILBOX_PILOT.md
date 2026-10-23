@@ -92,3 +92,6 @@ credential provisioning/rotation, concurrent service operation, rate limiting,
 public HTTPS and external-client acceptance remain future work. Duplicate
 markers require operator investigation. No live deployment, SMTP cutover,
 Worker change or additional polling is part of this change.
+
+The next-stage [migration plan](MAILBOX_MIGRATION_PLAN.md) separates offline
+inventory, disposable rehearsal, ingress ownership and rollback prerequisites.
