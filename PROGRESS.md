@@ -1,5 +1,15 @@
 # Project progress
 
+### Mailbox API journal input bounds: 2026-10-23
+
+- Added a read-only SQLite snapshot preflight before loading journal messages:
+  at most twenty records, 25 MiB per message and 50 MiB combined input. Oversized
+  requests return 413 before IMAP access. Total process-memory and end-to-end
+  deadline hardening remain pending; this is still an isolated pilot.
+- Added byte-budget boundary and record-limit regressions to the C API tests.
+- Full `make test` passed with eight API tests; `make test-dovecot-pilot`
+  passed the real end-to-end C API/adapter/IMAP flow. Whitespace checks passed.
+
 ### Read-only C API / shared mailbox pilot: 2026-10-22
 
 - Added an explicit isolated C API mode backed by a private Unix-socket adapter

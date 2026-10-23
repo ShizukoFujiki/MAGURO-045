@@ -24,6 +24,11 @@ from mailbox_reconcile import locate, MessageNotFound
 
 MAX_RECORDS = 20
 MAX_RESPONSE = MAX_RAW + 65536
+MAX_JOURNAL_BYTES = 2 * MAX_RAW
+
+
+class PilotLimit(ValueError):
+    pass
 
 
 def private_directory(path):
@@ -82,13 +87,22 @@ def records(config, address, delivery_id=None):
     fd = private_file(database, create=False)
     os.close(fd)
     with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
-        sql = ("SELECT delivery_id,digest,raw FROM deliveries WHERE recipient=? "
+        sql = (" FROM deliveries WHERE recipient=? "
                "AND state IN ('attempted','delivered') AND delivery_id IS NOT NULL")
         args = [address]
         if delivery_id is not None:
             sql += ' AND delivery_id=?'
             args.append(delivery_id)
-        return db.execute(sql + ' ORDER BY delivery_id LIMIT ?', [*args, MAX_RECORDS + 1]).fetchall()
+        sql += ' ORDER BY delivery_id LIMIT ?'
+        args.append(MAX_RECORDS + 1)
+        # Both queries share a snapshot: a concurrent journal update cannot
+        # replace the bounded input between preflight and materialization.
+        db.execute('BEGIN')
+        sizes = db.execute('SELECT length(raw)' + sql, args).fetchall()
+        if (len(sizes) > MAX_RECORDS or any(size is None or size > MAX_RAW for (size,) in sizes)
+                or sum(size for (size,) in sizes) > MAX_JOURNAL_BYTES):
+            raise PilotLimit('Pilot journal input limit exceeded')
+        return db.execute('SELECT delivery_id,digest,raw' + sql, args).fetchall()
 
 
 def mailbox_read(config, account, path):
@@ -169,6 +183,8 @@ class Handler(socketserver.BaseRequestHandler):
                 code, body = mailbox_read(self.server.config, accounts[0], path)
                 if len(body) > MAX_RESPONSE:
                     code, body = 413, b'Pilot response limit exceeded\n'
+        except PilotLimit:
+            code, body = 413, b'Pilot journal input limit exceeded\n'
         except (OSError, EOFError, ValueError, TypeError, KeyError, sqlite3.Error,
                 imaplib.IMAP4.error, RuntimeError):
             code, body = 503, b'Mailbox backend unavailable\n'

@@ -167,6 +167,21 @@ class APITests(unittest.TestCase):
         self.server.server_close()
         self.assertEqual(self.request()[0], 502)
 
+    def test_journal_byte_budget_rejects_before_imap_and_accepts_boundary(self):
+        item = self.listing()['messages'][0]
+        backend.imap_session.reset_mock()
+        with patch.object(backend, 'MAX_JOURNAL_BYTES', len(RAW) - 1):
+            self.assertEqual(self.request()[0], 413)
+            self.assertEqual(self.request('/v1/mailbox/messages/' + item['id'] + '/raw')[0], 413)
+        backend.imap_session.assert_not_called()
+        with patch.object(backend, 'MAX_JOURNAL_BYTES', len(RAW)):
+            self.assertEqual(self.request()[0], 200)
+
+    def test_journal_record_limit_rejects_before_imap(self):
+        with patch.object(backend, 'MAX_RECORDS', 0):
+            self.assertEqual(self.request()[0], 413)
+        backend.imap_session.assert_not_called()
+
     def test_credential_config_requires_private_permissions_and_unique_tokens(self):
         path = self.base / 'config.json'
         path.write_text(json.dumps(self.config))

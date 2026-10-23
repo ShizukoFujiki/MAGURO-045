@@ -78,9 +78,12 @@ its socket permissions. This assumes a trusted local operator and user account.
 This is a read-only pilot for journal-marked deliveries, not a complete listing
 of arbitrary existing mail. It supports at most eight configured accounts and
 twenty journal records per listing, with no pagination. Folder search and fetch
-bounds come from mailbox_reconcile.py. Listing currently materializes journal
-message bytes in memory; resource budgets and an overall request deadline need
-hardening before expanding the pilot. Socket timeouts are per operation.
+bounds come from mailbox_reconcile.py. Before loading message bytes, a read-only
+SQLite snapshot checks the record count, individual 25 MiB size limit and a
+combined 50 MiB journal-byte budget. Oversized requests return 413 before IMAP
+access. This bounds journal input, not total process memory or IMAP work;
+streaming and an overall request deadline still need hardening before expanding
+the pilot. Socket timeouts are per operation.
 
 Writes, flag updates, general IMAP message discovery, migration of live mail,
 credential provisioning/rotation, concurrent service operation, rate limiting,
