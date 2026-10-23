@@ -162,6 +162,26 @@ class APITests(unittest.TestCase):
         self.assertEqual(code, 503)
         self.assertNotIn(b'credential detail', body)
 
+    def test_ambiguous_or_changed_mail_never_returns_a_stored_copy(self):
+        item = self.listing()['messages'][0]
+        path = '/v1/mailbox/messages/' + item['id'] + '/raw'
+        mail = self.mail[ACCOUNTS[0]]
+        original = mail[b'INBOX'][b'1']
+        mail[b'Archive'] = {b'2': original}
+        for route in ('/v1/mailbox/messages', path):
+            code, body = self.request(route)
+            self.assertEqual(code, 503)
+            self.assertNotIn(b'Original body', body)
+        del mail[b'Archive']
+        mail[b'INBOX'][b'1'] = original.replace(b'Original body.', b'Altered body.')
+        for route in ('/v1/mailbox/messages', path):
+            code, body = self.request(route)
+            self.assertEqual(code, 503)
+            self.assertNotIn(b'Original body', body)
+            self.assertNotIn(b'Altered body', body)
+        mail[b'INBOX'][b'1'] = original
+        self.assertEqual(self.request(path), (200, original))
+
     def test_backend_outage_is_closed(self):
         self.server.shutdown()
         self.server.server_close()

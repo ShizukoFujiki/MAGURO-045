@@ -1,5 +1,13 @@
 # Project progress
 
+### Mailbox API ambiguity review: 2026-10-23
+
+- Verified the HTTP boundary rejects both duplicate matching mailbox copies and
+  changed message contents with 503, without returning journal bytes or altered
+  mail. Restoring the single original copy restores successful raw retrieval.
+- All nine API tests passed. This adds regression coverage only; production
+  behavior and the live service are unchanged.
+
 ### Mailbox API journal input bounds: 2026-10-23
 
 - Added a read-only SQLite snapshot preflight before loading journal messages:
