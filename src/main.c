@@ -38,8 +38,8 @@ static bool write_all(int fd, const void *data, size_t n) {
 }
 static void respond(int fd, int code, const char *type, const void *body, size_t n) {
     char h[512];
-    int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n", code,
-        code < 300 ? "OK" : "Error", type, n);
+    int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n%s\r\n", code,
+        code < 300 ? "OK" : "Error", type, n, mailbox_socket ? "Cache-Control: no-store\r\n" : "");
     if (write_all(fd, h, (size_t)k)) (void)write_all(fd, body, n);
 }
 static void error_response(int fd, int code, const char *msg) {

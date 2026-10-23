@@ -1,5 +1,14 @@
 # Project progress
 
+### Mailbox API HTTP caching: 2026-10-23
+
+- Added `Cache-Control: no-store` to every isolated mailbox-mode response,
+  including authentication failures, missing messages and backend errors.
+  The existing API scenarios now check this header on every HTTP response.
+- The legacy response format and running service are unchanged.
+- Full `make test` passed, including all nine mailbox API tests checking
+  non-cacheable success and error responses; whitespace checks passed.
+
 ### Mailbox API ambiguity review: 2026-10-23
 
 - Verified the HTTP boundary rejects both duplicate matching mailbox copies and

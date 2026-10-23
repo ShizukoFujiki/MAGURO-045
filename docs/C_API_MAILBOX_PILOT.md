@@ -19,6 +19,8 @@ replace the running Mailbridge service or enable public account signup.
 - Reads use read-only IMAP operations and BODY.PEEK, preserving unread state.
   Missing, duplicate, changed or unavailable evidence never falls back to the
   legacy store. Ambiguous evidence fails the request.
+- All pilot HTTP responses, including errors, send `Cache-Control: no-store`
+  so compliant browsers and proxies do not retain private mailbox responses.
 
 The real disposable Dovecot test exercises the entire C HTTP → private adapter
 → hostname-verified TLS IMAP path, including HTML, two attachments, account

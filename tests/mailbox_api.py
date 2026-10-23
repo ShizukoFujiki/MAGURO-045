@@ -113,6 +113,7 @@ class APITests(unittest.TestCase):
         headers = {'Authorization': 'Bearer ' + token, **(extra or {})}
         client.request(method, path, headers=headers)
         response = client.getresponse()
+        self.assertEqual(response.getheader('Cache-Control'), 'no-store')
         result = response.status, response.read()
         client.close()
         return result
