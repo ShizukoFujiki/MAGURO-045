@@ -15,6 +15,12 @@ from mailbox_delivery import (DELIVERY_HEADER, MAX_RAW, ReconciliationRequired,
 
 MAX_FOLDERS = 100
 MAX_CANDIDATES = 20
+
+
+class MessageNotFound(ReconciliationRequired):
+    """No copy is visible; this is not proof that sending is safe."""
+
+
 LIST_ROW = re.compile(rb'\(([^)]*)\) (?:NIL|"(?:[^"\\\r\n]|\\.)*") '
                       rb'("(?:[^"\\\r\n]|\\.)*"|[^\x00-\x20(){}%*"\\]+)\Z')
 
@@ -25,7 +31,7 @@ def checked(status, data):
     return data
 
 
-def locate(client, delivery_id, raw):
+def locate(client, delivery_id, raw, *, include_message=False):
     """Search selectable folders using read-only commands and exact MIME checks."""
     rows = checked(*client.list())
     if not isinstance(rows, list) or not rows or len(rows) > MAX_FOLDERS:
@@ -70,12 +76,15 @@ def locate(client, delivery_id, raw):
             values = [str(value).strip() for value in header.get_all(DELIVERY_HEADER, [])]
             if values != [delivery_id] or not message.endswith(wire_message(raw, delivery_id)):
                 raise ReconciliationRequired('Delivery marker or original MIME does not match')
-            matches.append({'mailbox': folder.decode('ascii'),
-                            'uidvalidity': int(validity[0]), 'uid': int(uid)})
+            evidence = {'mailbox': folder.decode('ascii'),
+                        'uidvalidity': int(validity[0]), 'uid': int(uid)}
+            if include_message:
+                evidence['raw'] = message
+            matches.append(evidence)
             if len(matches) > 1:
                 raise ReconciliationRequired('Multiple copies match; manual review required')
     if len(matches) != 1:
-        raise ReconciliationRequired('No confirmed copy found; automatic resend remains blocked')
+        raise MessageNotFound('No confirmed copy found; automatic resend remains blocked')
     return matches[0]
 
 

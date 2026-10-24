@@ -1,5 +1,59 @@
 # Project progress
 
+### Shared mailbox migration planning: 2026-10-23
+
+- Inspected legacy storage and archive/acknowledgment code. Documented a phased
+  migration plan separating original-MIME imports from locally composed exports,
+  held mail and unresolved evidence. Historical IMAP dates are not currently
+  preserved by the LMTP pilot.
+- Defined the next implementation as an offline inventory, followed by disposable
+  replay/restore rehearsal and a separately reviewed single-writer ingress handoff.
+  Pagination, acknowledgment changes and recovery are prerequisites to cutover.
+- Design only: no migration tool, live mail movement or administrator action.
+  See docs/MAILBOX_MIGRATION_PLAN.md.
+
+### Mailbox API HTTP caching: 2026-10-23
+
+- Added `Cache-Control: no-store` to every isolated mailbox-mode response,
+  including authentication failures, missing messages and backend errors.
+  The existing API scenarios now check this header on every HTTP response.
+- The legacy response format and running service are unchanged.
+- Full `make test` passed, including all nine mailbox API tests checking
+  non-cacheable success and error responses; whitespace checks passed.
+
+### Mailbox API ambiguity review: 2026-10-23
+
+- Verified the HTTP boundary rejects both duplicate matching mailbox copies and
+  changed message contents with 503, without returning journal bytes or altered
+  mail. Restoring the single original copy restores successful raw retrieval.
+- All nine API tests passed. This adds regression coverage only; production
+  behavior and the live service are unchanged.
+
+### Mailbox API journal input bounds: 2026-10-23
+
+- Added a read-only SQLite snapshot preflight before loading journal messages:
+  at most twenty records, 25 MiB per message and 50 MiB combined input. Oversized
+  requests return 413 before IMAP access. Total process-memory and end-to-end
+  deadline hardening remain pending; this is still an isolated pilot.
+- Added byte-budget boundary and record-limit regressions to the C API tests.
+- Full `make test` passed with eight API tests; `make test-dovecot-pilot`
+  passed the real end-to-end C API/adapter/IMAP flow. Whitespace checks passed.
+
+### Read-only C API / shared mailbox pilot: 2026-10-22
+
+- Added an explicit isolated C API mode backed by a private Unix-socket adapter
+  and hostname-verified TLS IMAP. Independent API credentials select their
+  configured accounts; the legacy shared token/store is inaccessible in this mode.
+- Journal-marked deliveries have stable API IDs across folder moves. Reads fetch
+  actual IMAP MIME, reflect deletion, and preserve unread state. Ambiguous or
+  unavailable evidence fails closed without returning journal/legacy-store mail.
+- Full `make test` passed, including six API tests. The real disposable Dovecot
+  test passed the complete C HTTP/adapter/IMAP flow with account isolation,
+  original HTML/two attachments, moves, deletion and unchanged unread state.
+- This remains a bounded, read-only pilot; arbitrary-mail discovery, writes,
+  migration and production hardening are pending. No live service was changed.
+  See docs/C_API_MAILBOX_PILOT.md for commands, credential handling and limits.
+
 ### Uncertain delivery reconciliation pilot: 2026-10-21
 
 - Added journal-generated delivery markers and read-only IMAP reconciliation
