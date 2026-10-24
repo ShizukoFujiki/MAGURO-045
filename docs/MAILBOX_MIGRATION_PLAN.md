@@ -28,7 +28,9 @@ mailbox cutover, not post-cutover conveniences.
 
 ## First implementation: offline inventory, no delivery
 
-Build a read-only inventory against a consistent private backup of the legacy
+The initial [offline inventory tool](MAILBOX_INVENTORY.md) now implements this
+stage against synthetic fixtures; no real backup run is claimed. Run it only
+against a consistent private backup of the legacy
 store and archive spool. It must open no SMTP, LMTP, IMAP or Cloudflare connection
 and must not update acknowledgments, screening caches or delivery journals.
 Its private output should identify records by legacy ID and digest; avoid
@@ -114,7 +116,7 @@ are accepted. Never claim zero loss or duplicate-free rollback without evidence.
 
 ## Next review gate
 
-Implement and test the offline inventory first. In parallel planning, define
+Review the offline inventory and its unresolved classes first. In parallel planning, define
 pagination, a whole-request deadline, credential lifecycle, quotas, stable
 cross-client identity, ingress acknowledgment and restore behavior. None of
 these requirements is satisfied merely by merging the read-only API pilot.
