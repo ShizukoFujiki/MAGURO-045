@@ -1,5 +1,19 @@
 # Project progress
 
+### Offline mailbox migration inventory: 2026-10-23
+
+- Added a bounded read-only backup inventory matching original archives and
+  receipts to legacy metadata/body/attachment digests. It flags duplicate or
+  incomplete evidence and keeps held/unlinked mail outside verified matches.
+- Outputs private identifier/hash-only JSON and aggregate counts. No network,
+  input writes, delivery, screening approval or live mail movement. A successful
+  inventory explicitly does not authorize migration. See docs/MAILBOX_INVENTORY.md.
+- Synthetic coverage includes unchanged inputs, receipt/content conflicts,
+  duplicates, lost attachments, replies, unsafe files, budgets and CLI behavior.
+- Full `make test` passed with the initial ten inventory scenarios. After the
+  final outbound-local-reply handling adjustment, all eleven inventory tests
+  passed. Whitespace checks passed. No real backup or live store was scanned.
+
 ### Shared mailbox migration planning: 2026-10-23
 
 - Inspected legacy storage and archive/acknowledgment code. Documented a phased

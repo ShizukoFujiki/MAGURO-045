@@ -19,6 +19,7 @@ test: build/mailbridge
 	python3 tests/mailbox_delivery.py
 	python3 tests/mailbox_reconcile.py
 	python3 tests/mailbox_api.py
+	python3 tests/mailbox_inventory.py
 test-submission-config:
 	python3 tests/submission_config.py
 test-dovecot-pilot: build/mailbridge
