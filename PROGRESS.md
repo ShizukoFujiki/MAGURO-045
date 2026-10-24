@@ -1,5 +1,19 @@
 # Project progress
 
+### Mailbox API pagination: 2026-10-24
+
+- Added strict `after` cursors and `next_cursor` responses. Listings now page
+  beyond twenty journal records, taking a bounded byte-budget prefix before
+  fetching originals; deleted-mail pages can continue without exposing old data.
+- Account filtering, private credentials, MIME verification, read-only IMAP and
+  no-store HTTP responses remain enforced. Cursors identify journal positions;
+  a multi-page walk is not a frozen mailbox snapshot or arrival-time ordering.
+- Historical holds and unresolved backup records remain deferred in issues
+  #13 and #14. This is isolated development, not live deployment or migration.
+- Full `make test` passed with thirteen API tests and eleven inventory tests.
+  Real `make test-dovecot-pilot` passed cursor reads over verified TLS alongside
+  original MIME, account isolation, moves/deletion and unread-state checks.
+
 ### Offline mailbox migration inventory: 2026-10-23
 
 - Added a bounded read-only backup inventory matching original archives and

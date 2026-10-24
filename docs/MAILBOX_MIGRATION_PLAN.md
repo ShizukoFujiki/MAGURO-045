@@ -22,8 +22,8 @@ authorizes releasing them.
 The delivery journal binds a stable source ID and exact recipient to sender,
 original bytes, digest and attempt state. Its generated delivery marker permits
 read-only IMAP recovery without resending. The pilot API lists only such marked
-records and currently rejects listings above twenty records or its byte budget.
-Pagination and general existing-mail discovery are prerequisites for a real
+records and pages them within record-count and byte budgets. General existing-mail
+discovery and a reviewed consistent enumeration strategy are prerequisites for a real
 mailbox cutover, not post-cutover conveniences.
 
 ## First implementation: offline inventory, no delivery
@@ -117,6 +117,6 @@ are accepted. Never claim zero loss or duplicate-free rollback without evidence.
 ## Next review gate
 
 Review the offline inventory and its unresolved classes first. In parallel planning, define
-pagination, a whole-request deadline, credential lifecycle, quotas, stable
+consistent enumeration, a whole-request deadline, credential lifecycle, quotas, stable
 cross-client identity, ingress acknowledgment and restore behavior. None of
 these requirements is satisfied merely by merging the read-only API pilot.

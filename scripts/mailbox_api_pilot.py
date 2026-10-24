@@ -79,6 +79,12 @@ def exercise(base, imap_settings, journal, accounts, original):
         assert first['account'] == next(iter(accounts))
         assert len(first['messages']) == 2
         ids = {item['id'] for item in first['messages']}
+        code, body = request('/v1/mailbox/messages?after=' + min(ids))
+        assert code == 200
+        continuation = json.loads(body)
+        assert [item['id'] for item in continuation['messages']] == [max(ids)]
+        assert continuation['next_cursor'] is None
+        assert json.loads(request('/v1/mailbox/messages?after=' + max(ids))[1])['messages'] == []
         for delivery_id in ids:
             code, raw = request('/v1/mailbox/messages/' + delivery_id + '/raw')
             assert code == 200 and raw.endswith(original), 'C API original MIME mismatch'
