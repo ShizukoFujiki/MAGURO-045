@@ -13,9 +13,10 @@
 - Corrected an existing duplicated subject-encoding wrapper in the source client.
   Fresh outbound tests from all four senders passed real SMTP2GO/Cloudflare
   authentication and acknowledged import. Full tests passed after the fix.
-- External receiving tests and the specific administrator-owned installed-client
-  correction remain pending. See docs/FOUR_MAILBOX_ACTIVATION.md for exact scope,
-  evidence, commands and rollback; no root apply or receiving result is claimed.
+- The user's external activation email reached all four new inboxes, passed
+  screening and was imported/acknowledged with exact recipient checks; zero errors.
+  The specific administrator-owned installed-client correction remains pending.
+  See docs/FOUR_MAILBOX_ACTIVATION.md for evidence, commands and rollback.
 
 ### Offline mailbox migration inventory: 2026-10-23
 

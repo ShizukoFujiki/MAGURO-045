@@ -28,9 +28,11 @@ new sending provider, public listener or historical-mail release was performed.
   and received a verified import acknowledgment. These tests used the corrected
   source client and establish outbound relay/authentication and returned import,
   not independent AOL/Proton delivery.
-- A plain-text external AOL/Proton message addressed to the four new recipients
-  is requested to verify each receiving route end to end. This receiving test is
-  pending; an active routing rule alone is not a confirmed delivered message.
+- The user's external message with subject “Four mailbox activation test” reached
+  all four new recipients on October 25 at approximately 17:56 UTC. Each copy
+  passed screening, was imported and acknowledged, and had its stored recipient
+  checked against the routed envelope recipient. All four receiving routes are
+  verified end to end; the fetch/import run reported zero errors.
 - Root-owned installed-client subject formatting still requires the specific
   administrator step below. Root execution has not been performed by maildev.
 
