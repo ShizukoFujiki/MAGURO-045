@@ -83,6 +83,25 @@ def exercise(base, imap_settings, journal, accounts, original):
             code, raw = request('/v1/mailbox/messages/' + delivery_id + '/raw')
             assert code == 200 and raw.endswith(original), 'C API original MIME mismatch'
             assert request('/v1/mailbox/messages/' + delivery_id + '/raw', token=tokens[1])[0] == 404
+        client_command = [sys.executable, str(PROJECT / 'clients/shared_mailbox.py'),
+                          '--url', 'http://127.0.0.1:' + str(port)]
+        client_env = {**os.environ, 'MAILBRIDGE_MAILBOX_TOKEN': tokens[0]}
+        listing = subprocess.run([*client_command, 'inbox'], env=client_env,
+                                 capture_output=True, text=True, timeout=30)
+        assert listing.returncode == 0 and all(ident in listing.stdout for ident in ids)
+        delivery_id = min(ids)
+        reading = subprocess.run([*client_command, 'read', delivery_id], env=client_env,
+                                 capture_output=True, text=True, timeout=30)
+        assert reading.returncode == 0 and 'Attachments (retained in original MIME):' in reading.stdout
+        downloaded = base / 'client-original.eml'
+        download = subprocess.run([*client_command, 'download', delivery_id, '--output', str(downloaded)],
+                                  env=client_env, capture_output=True, text=True, timeout=30)
+        assert download.returncode == 0 and downloaded.read_bytes().endswith(original)
+        assert downloaded.stat().st_mode & 0o777 == 0o600
+        denied = subprocess.run([*client_command, 'read', delivery_id],
+            env={**os.environ, 'MAILBRIDGE_MAILBOX_TOKEN': tokens[1]},
+            capture_output=True, text=True, timeout=30)
+        assert denied.returncode == 1
         assert json.loads(request(token=tokens[1])[1])['messages'] == []
         assert request(token=secrets.token_urlsafe(32))[0] == 401
         assert request(method='POST')[0] == 405
@@ -113,7 +132,7 @@ def exercise(base, imap_settings, journal, accounts, original):
         with imap_session(config, config['accounts'][0]) as client:
             assert client.select('Projects')[1] == [b'1']
             assert client.search(None, 'UNSEEN')[1] == [b'1'], 'C API changed unread state'
-        print('PASS: C HTTP API -> private adapter -> verified TLS IMAP; account isolation, original MIME, stable delivery IDs across folder moves, deletion visibility, read-only access and unchanged unread state.')
+        print('PASS: terminal client and C HTTP API -> private adapter -> verified TLS IMAP; account isolation, original MIME, private downloads, stable delivery IDs across folder moves, deletion visibility, read-only access and unchanged unread state.')
     finally:
         for process in reversed(processes):
             if process.poll() is None:
