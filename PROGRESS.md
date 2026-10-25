@@ -8,7 +8,14 @@
 - Existing authentication/spam checks, historical cutoff, polling cadence and
   six active routes are retained. Codex remains inactive for new Internet mail.
 - Full `make test`, Worker typecheck, synthetic Worker recipient tests and
-  Wrangler deployment dry run passed. Live activation and delivery checks follow.
+  Wrangler deployment dry run passed. Deployed version c75f072b added four routes;
+  all ten rules were verified enabled. Live importer/receipt support is installed.
+- Corrected an existing duplicated subject-encoding wrapper in the source client.
+  Fresh outbound tests from all four senders passed real SMTP2GO/Cloudflare
+  authentication and acknowledged import. Full tests passed after the fix.
+- External receiving tests and the specific administrator-owned installed-client
+  correction remain pending. See docs/FOUR_MAILBOX_ACTIVATION.md for exact scope,
+  evidence, commands and rollback; no root apply or receiving result is claimed.
 
 ### Offline mailbox migration inventory: 2026-10-23
 

@@ -184,7 +184,7 @@ class Client:
                  for chunk in chunks]
         encoded_subject = ' '.join(words)
         headers = {'X-Mailbridge-From': self.address, 'X-Mailbridge-To': valid_address(to),
-                   'X-Mailbridge-Subject': '=?UTF-8?B?' + encoded_subject + '?='}
+                   'X-Mailbridge-Subject': encoded_subject}
         if filename:
             headers['X-Mailbridge-Filename'] = filename
         self.request('POST', f'messages/{mid}/deliver', b'', headers)
