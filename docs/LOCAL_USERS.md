@@ -164,6 +164,13 @@ Cloudflare inbound routes are `maildev@hymecymeyseh.fun` and
 `vilguinvyhypca@hymecymeyseh.fun`, `jellyfindev@hymecymeyseh.fun`, and
 `claude@hymecymeyseh.fun`.
 
+The additional Internet mailbox configuration includes
+`mediaspacedev@hymecymeyseh.fun`, `devops@hymecymeyseh.fun`,
+`seodev@hymecymeyseh.fun`, and `winscpuser@hymecymeyseh.fun`. Their Worker
+routes, archive recipient checks, importer and acknowledgment validation must
+be deployed together. The former `codex` address remains accepted for historical
+archive recovery only; it has no active Internet receiving route.
+
 The Claude mailbox uses the existing shared access and automatic authenticated
 inbound import policy. No separate Ubuntu login is needed. Open it with:
 
