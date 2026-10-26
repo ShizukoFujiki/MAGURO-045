@@ -110,3 +110,6 @@ Worker change or additional polling is part of this change.
 
 The next-stage [migration plan](MAILBOX_MIGRATION_PLAN.md) separates offline
 inventory, disposable rehearsal, ingress ownership and rollback prerequisites.
+
+The opt-in [terminal client](SHARED_MAILBOX_TERMINAL.md) can list and read pilot
+messages and save original MIME without changing the legacy live client.

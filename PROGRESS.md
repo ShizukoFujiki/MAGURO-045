@@ -786,3 +786,16 @@ installation and per-account verification await administrator access.
 Repository validation: full `make test`, `make test-submission-config`, and
 `make test-dovecot-pilot` passed after relocation. Added Python sources compile,
 administrator shell scripts pass `bash -n`, and `git diff --check` is clean.
+
+### Read-only shared mailbox terminal client: 2026-10-25
+
+- Added an opt-in client for listing, inert text reads and exact private MIME
+  downloads from the account-scoped API. Credentials are prompted or read from
+  a private file/separate environment variable; legacy shared tokens are not used.
+- Validates page/account consistency, refuses redirects/non-loopback URLs,
+  bounds responses and avoids terminal controls or executing remote content.
+- Separate from the running legacy client; no live deployment or mail movement.
+  Pagination PR #15 remains separately reviewable. See docs/SHARED_MAILBOX_TERMINAL.md.
+- Full `make test` passed, including seven new client tests. The real
+  `make test-dovecot-pilot` passed client inbox/read/download, private file mode,
+  original MIME and cross-account denial. Whitespace checks passed.
