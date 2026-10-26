@@ -123,6 +123,73 @@ class APITests(unittest.TestCase):
         self.assertEqual(code, 200)
         return json.loads(body)
 
+    def add_message(self, number, account=ACCOUNTS[0]):
+        case = self
+        class LMTP:
+            def sendmail(self, sender, recipients, wire):
+                inbox = case.mail[account][b'INBOX']
+                inbox[str(len(inbox) + 1).encode()] = b'Received: local\r\n' + wire
+                return {}
+            def close(self):
+                pass
+        deliver(self.base / 'journal', 'page-source-' + str(number), 'sender@example.com',
+                account, RAW, connect=LMTP)
+
+    def pages(self, token=TOKENS[0]):
+        path, pages = '/v1/mailbox/messages', []
+        for _ in range(100):
+            code, body = self.request(path, token=token)
+            self.assertEqual(code, 200)
+            page = json.loads(body)
+            pages.append(page)
+            if page['next_cursor'] is None:
+                return pages
+            path = '/v1/mailbox/messages?after=' + page['next_cursor']
+        self.fail('Pagination did not terminate')
+
+    def test_more_than_twenty_messages_page_without_duplicates_or_account_leaks(self):
+        for number in range(24):
+            self.add_message(number)
+        pages = self.pages()
+        self.assertEqual([len(page['messages']) for page in pages], [20, 5])
+        ids = [item['id'] for page in pages for item in page['messages']]
+        self.assertEqual(len(set(ids)), 25)
+        self.assertEqual(ids, sorted(ids))
+        other = self.pages(token=TOKENS[1])
+        self.assertEqual(sum(len(page['messages']) for page in other), 1)
+        self.assertFalse(set(ids) & {item['id'] for page in other for item in page['messages']})
+        self.assertEqual(self.request('/v1/mailbox/messages/' + ids[-1] + '/raw')[0], 200)
+
+    def test_byte_budget_creates_smaller_pages_without_skipping_records(self):
+        for number in range(4):
+            self.add_message(number)
+        with patch.object(backend, 'MAX_JOURNAL_BYTES', 2 * len(RAW)):
+            pages = self.pages()
+        self.assertEqual([len(page['messages']) for page in pages], [2, 2, 1])
+        self.assertEqual(len({item['id'] for page in pages for item in page['messages']}), 5)
+
+    def test_deleted_mail_can_produce_empty_pages_with_a_continuation(self):
+        for number in range(4):
+            self.add_message(number)
+        self.mail[ACCOUNTS[0]][b'INBOX'].clear()
+        with patch.object(backend, 'MAX_RECORDS', 2):
+            pages = self.pages()
+        self.assertEqual(len(pages), 3)
+        self.assertTrue(all(page['messages'] == [] for page in pages))
+        self.assertTrue(all(page['next_cursor'] is not None for page in pages[:-1]))
+        self.assertIsNone(pages[-1]['next_cursor'])
+
+    def test_cursor_syntax_is_strict_and_never_selects_an_account(self):
+        for suffix in ('?after=bad', '?after=' + 'a'*32 + '&account=other',
+                       '?after=' + 'A'*32, '?account=other', '?after=' + 'a'*32 + '&after=' + 'b'*32):
+            self.assertEqual(self.request('/v1/mailbox/messages' + suffix)[0], 404)
+        foreign = self.listing(TOKENS[1])['messages'][0]['id']
+        code, body = self.request('/v1/mailbox/messages?after=' + foreign)
+        self.assertEqual(code, 200)
+        page = json.loads(body)
+        self.assertEqual(page['account'], ACCOUNTS[0])
+        self.assertNotIn(foreign, [item['id'] for item in page['messages']])
+
     def test_account_tokens_never_expose_other_mailbox(self):
         first = self.listing()
         second = self.listing(TOKENS[1])

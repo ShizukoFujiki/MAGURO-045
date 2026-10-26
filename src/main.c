@@ -78,7 +78,9 @@ static bool mailbox_authorization(const char *value, char auth[257]) {
 static void mailbox_route(int c, const char *method, const char *path, const char *auth) {
     if (strcmp(method, "GET")) { error_response(c, 405, "Read-only mailbox pilot\n"); return; }
     bool raw = false;
-    if (strcmp(path, "/v1/mailbox/messages")) {
+    const char *page_prefix = "/v1/mailbox/messages?after=";
+    bool page = !strncmp(path, page_prefix, strlen(page_prefix)) && valid_id(path + strlen(page_prefix));
+    if (strcmp(path, "/v1/mailbox/messages") && !page) {
         const char *prefix = "/v1/mailbox/messages/";
         size_t n = strlen(prefix);
         char id[33];

@@ -80,7 +80,7 @@ def imap_session(config, account):
     return client
 
 
-def records(config, address, delivery_id=None):
+def records(config, address, delivery_id=None, after=None):
     directory = Path(config['journal'])
     private_directory(directory)
     database = directory / 'delivery.sqlite'
@@ -93,33 +93,56 @@ def records(config, address, delivery_id=None):
         if delivery_id is not None:
             sql += ' AND delivery_id=?'
             args.append(delivery_id)
-        sql += ' ORDER BY delivery_id LIMIT ?'
-        args.append(MAX_RECORDS + 1)
+        if after is not None:
+            sql += ' AND delivery_id>?'
+            args.append(after)
         # Both queries share a snapshot: a concurrent journal update cannot
         # replace the bounded input between preflight and materialization.
         db.execute('BEGIN')
-        sizes = db.execute('SELECT length(raw)' + sql, args).fetchall()
-        if (len(sizes) > MAX_RECORDS or any(size is None or size > MAX_RAW for (size,) in sizes)
-                or sum(size for (size,) in sizes) > MAX_JOURNAL_BYTES):
+        sizes = db.execute('SELECT delivery_id,length(raw)' + sql + ' ORDER BY delivery_id LIMIT ?',
+                           [*args, MAX_RECORDS + 1]).fetchall()
+        if MAX_RECORDS < 1:
             raise PilotLimit('Pilot journal input limit exceeded')
-        return db.execute('SELECT delivery_id,digest,raw' + sql, args).fetchall()
+        ids = [item[0] for item in sizes]
+        if (any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{32}', value) for value in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError('Invalid or duplicated journal delivery identity')
+        count, total = 0, 0
+        for _, size in sizes[:MAX_RECORDS]:
+            if size is None or size > MAX_RAW:
+                if count:
+                    break
+                raise PilotLimit('Pilot journal input limit exceeded')
+            if total + size > MAX_JOURNAL_BYTES:
+                if count:
+                    break
+                raise PilotLimit('Pilot journal input limit exceeded')
+            total += size
+            count += 1
+        rows = db.execute('SELECT delivery_id,digest,raw' + sql + ' ORDER BY delivery_id LIMIT ?',
+                          [*args, count]).fetchall()
+        return rows, len(sizes) > count
 
 
 def mailbox_read(config, account, path):
     raw_id = None
-    if path != '/v1/mailbox/messages':
+    after = None
+    cursor = re.fullmatch(r'/v1/mailbox/messages\?after=([0-9a-f]{32})', path)
+    if cursor:
+        after = cursor.group(1)
+    elif path != '/v1/mailbox/messages':
         match = re.fullmatch(r'/v1/mailbox/messages/([0-9a-f]{32})/raw', path)
         if match is None:
             return 404, b'Not found\n'
         raw_id = match.group(1)
-    rows = records(config, account['address'], raw_id)
-    if len(rows) > MAX_RECORDS:
-        return 413, b'Pilot mailbox record limit exceeded\n'
+    rows, more = records(config, account['address'], raw_id, after)
+    if raw_id is not None and (more or len(rows) > 1):
+        raise ValueError('Ambiguous journal identity')
     if raw_id is not None and not rows:
         return 404, b'Not found\n'
     messages = []
     if not rows:
-        return 200, json.dumps({'account': account['address'], 'messages': []}).encode()
+        return 200, json.dumps({'account': account['address'], 'messages': [], 'next_cursor': None}).encode()
     client = imap_session(config, account)
     try:
         for delivery_id, digest, raw in rows:
@@ -145,7 +168,8 @@ def mailbox_read(config, account, path):
             client.logout()
         except (OSError, imaplib.IMAP4.error):
             client.shutdown()
-    return 200, json.dumps({'account': account['address'], 'messages': messages}, ensure_ascii=True).encode()
+    return 200, json.dumps({'account': account['address'], 'messages': messages,
+                           'next_cursor': rows[-1][0] if more else None}, ensure_ascii=True).encode()
 
 
 class Handler(socketserver.BaseRequestHandler):
