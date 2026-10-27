@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pwd
 import secrets
+import shutil
 import signal
 import smtplib
 import socket
@@ -55,6 +56,8 @@ def main():
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
+    parser.add_argument('--migration-rehearsal', action='store_true',
+                        help='Also exercise synthetic inventory/replay and paired stopped-service restore')
     args = parser.parse_args()
     if args.extracted_root:
         ROOT = args.extracted_root.resolve()
@@ -158,7 +161,23 @@ service auth {{
         subprocess.run([str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-n'],env=env,check=True,stdout=subprocess.DEVNULL)
         proc = subprocess.Popen(['bwrap','--ro-bind','/','/','--setenv','LD_LIBRARY_PATH',env['LD_LIBRARY_PATH'],'--tmpfs','/tmp','--dev','/dev','--proc','/proc','--tmpfs','/usr/lib','--ro-bind','/usr/lib/x86_64-linux-gnu','/usr/lib/x86_64-linux-gnu','--ro-bind',str(ROOT/'usr/lib/dovecot'),'/usr/lib/dovecot','--tmpfs','/usr/lib/dovecot/modules/settings','--bind',str(base),str(base),str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-F','--',str(ROOT/'usr/sbin/dovecot'),'-F','-c',str(config)],env=env,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-        try:
+        def stop():
+            pidfile = base / 'run/master.pid'
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text().strip()), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            elif proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise RuntimeError('Pilot did not stop cleanly; checkpoint refused')
+
+        def ready():
             for _ in range(100):
                 if proc.poll() is not None:
                     raise RuntimeError(proc.stderr.read().decode() + ((base/'dovecot.log').read_text() if (base/'dovecot.log').exists() else ''))
@@ -169,6 +188,38 @@ service auth {{
                     time.sleep(.1)
             else:
                 raise RuntimeError('Pilot failed to open its IMAP listener')
+
+        def restart():
+            nonlocal proc
+            proc = subprocess.Popen(proc.args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            ready()
+
+        def checkpoint(journal):
+            # All paths are created by this disposable harness, never supplied
+            # by a production configuration or a command-line backup argument.
+            assert journal == base / 'migration-journal'
+            saved = base / 'migration-checkpoint'
+            saved.mkdir(mode=0o700)
+            stop()
+            try:
+                shutil.copytree(base / 'mail', saved / 'mail')
+                shutil.copytree(journal, saved / 'journal')
+            finally:
+                restart()
+
+            def restore():
+                stop()
+                try:
+                    shutil.rmtree(base / 'mail')
+                    shutil.copytree(saved / 'mail', base / 'mail')
+                    shutil.rmtree(journal)
+                    shutil.copytree(saved / 'journal', journal)
+                finally:
+                    restart()
+            return restore
+
+        try:
+            ready()
             auth_socket = base / 'run/submission-auth'
             assert authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', password)
             assert authenticate_submission(auth_socket, 'other@hymecymeyseh.fun', other_password)
@@ -277,23 +328,31 @@ service auth {{
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
                 {'pilot@hymecymeyseh.fun': password,
                  'other@hymecymeyseh.fun': other_password}, raw)
+            if args.migration_rehearsal:
+                from mailbox_migration_rehearsal import exercise
+
+                def migration_imap(address):
+                    credentials = {'pilot@hymecymeyseh.fun': password,
+                                   'other@hymecymeyseh.fun': other_password}
+                    if address not in credentials:
+                        raise ValueError('Only disposable pilot accounts are allowed')
+                    client = LocalTLS('postoffice.hymecymeyseh.fun', imap_port,
+                                      ssl_context=context, timeout=10)
+                    try:
+                        client.login(address, credentials[address])
+                    except Exception:
+                        client.shutdown()
+                        raise
+                    return client
+
+                exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
+                         imap=migration_imap, checkpoint=checkpoint)
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())
             raise
         finally:
-            pidfile=base/'run/master.pid'
-            if pidfile.exists():
-                try:
-                    os.kill(int(pidfile.read_text().strip()),signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-            else:
-                proc.terminate()
-            try:
-                proc.communicate(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill(); proc.communicate()
+            stop()
 
 if __name__=='__main__':
     main()

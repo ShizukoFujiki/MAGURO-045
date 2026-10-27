@@ -60,6 +60,12 @@ missing originals, stale receipts, corruption, local replies and held mail.
 
 ## Disposable rehearsal
 
+The [synthetic rehearsal](MAILBOX_MIGRATION_REHEARSAL.md) now exercises inventory
+exclusions, original-MIME replay to disposable accounts, retry/reconciliation,
+and stopped-service paired restore with mismatch refusal. It accepts no real
+backup inputs. Historical dates, local-message exports, production restore and
+the live ingress handoff below remain outstanding.
+
 After inventory implementation and review:
 
 1. Use synthetic fixtures and disposable accounts first. Keep account aliases

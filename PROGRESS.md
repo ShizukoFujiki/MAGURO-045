@@ -799,3 +799,22 @@ administrator shell scripts pass `bash -n`, and `git diff --check` is clean.
 - Full `make test` passed, including seven new client tests. The real
   `make test-dovecot-pilot` passed client inbox/read/download, private file mode,
   original MIME and cross-account denial. Whitespace checks passed.
+
+### Synthetic mailbox migration rehearsal: 2026-10-27
+
+- Added make test-migration-rehearsal on the disposable Dovecot harness. Generated
+  backups contain verified, held, local/unlinked and unresolved records; only
+  exact verified synthetic imports are replayed under explicit account aliases.
+- Verified identical originals for distinct recipients, exact MIME/HTML/binary
+  attachment preservation, account isolation, unread state, lost-final-reply
+  reconciliation and duplicate-free replay with two LMTP attempts only.
+- Rehearsed paired mailbox/journal checkpoint and restore with the disposable
+  server stopped. Missing mailbox copies and uncertain journals block resume.
+- Portable tests cover changed selection/ownership/evidence and invalid journal
+  checkpoints with sockets forbidden. See docs/MAILBOX_MIGRATION_REHEARSAL.md.
+- No real mail, live services, external delivery or migration ownership changed.
+  Historical dates, local-message exports, production restore, verified ingress
+  acknowledgment and single-writer live cutover remain required.
+
+- Validation: full make test, make test-migration-rehearsal, Python compilation
+  and git diff --check passed on current main plus this branch.

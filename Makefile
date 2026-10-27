@@ -20,11 +20,14 @@ test: build/mailbridge
 	python3 tests/mailbox_reconcile.py
 	python3 tests/mailbox_api.py
 	python3 tests/mailbox_inventory.py
+	python3 tests/mailbox_migration_rehearsal.py
 	python3 tests/shared_mailbox_client.py
 test-submission-config:
 	python3 tests/submission_config.py
 test-dovecot-pilot: build/mailbridge
 	python3 scripts/dovecot_pilot.py
+test-migration-rehearsal: build/mailbridge
+	python3 scripts/dovecot_pilot.py --migration-rehearsal
 clean:
 	rm -rf build
-.PHONY: all test clean test-submission-config test-dovecot-pilot
+.PHONY: all test clean test-submission-config test-dovecot-pilot test-migration-rehearsal
