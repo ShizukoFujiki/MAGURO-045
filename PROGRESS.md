@@ -1,5 +1,17 @@
 # Project progress
 
+### Multiple DKIM signature screening: 2026-10-27
+
+- Fixed false holds when Cloudflare reports multiple DKIM signatures, including
+  a passing signature for the exact From domain. Each result is evaluated
+  independently; unrelated signatures cannot supply the sender identity.
+- SPF, DMARC, trusted-gateway uniqueness, sender policy, spam and content checks
+  remain required. Missing/duplicated/conflicting identity properties are held.
+- Regression tests cover both signature orders, unrelated pass/fail results,
+  missing aligned passes, and SPF/DMARC failures. No private email is a fixture.
+- Full make test passed on current main plus this change, including cache and
+  review/import recovery. Python compilation and whitespace checks passed.
+
 ### Mailbox API pagination: 2026-10-24
 
 - Added strict `after` cursors and `next_cursor` responses. Listings now page

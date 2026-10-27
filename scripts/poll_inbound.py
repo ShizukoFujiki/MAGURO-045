@@ -128,15 +128,24 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
         dkim = [c for c in clauses if re.match(r'dkim\s*=', c)]
         dkim_ok = False
-        if len(dkim) == 1 and re.match(r'dkim\s*=\s*pass(?:\s|$)', dkim[0]):
-            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', dkim[0])
-            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', dkim[0])
+        for clause in dkim:
+            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', clause)
+            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', clause)
+            # Multiple signatures are normal (RFC 8601 / RFC 6008). Keep each
+            # result separate: an unrelated relay signature cannot authenticate
+            # the From domain, nor supply identity to another result.
+            if (len(ds) > 1 or len(identities) > 1 or not (ds or identities)
+                    or (identities and identities[0].count('@') != 1)
+                    or (ds and identities and ds[0] != identities[0].rsplit('@', 1)[1])):
+                return 'authentication-not-passing-or-aligned'
+            if not re.match(r'dkim\s*=\s*pass(?:\s|$)', clause):
+                continue
             # RFC 8601 permits header.i; Cloudflare currently reports that form.
             # Reject duplicated or conflicting identities rather than picking one.
             identity_ok = (len(identities) == 1 and identities[0].count('@') == 1
                            and identities[0].rsplit('@', 1)[1] == domain)
-            dkim_ok = ((ds == [domain] and (not identities or identity_ok))
-                       or (not ds and identity_ok))
+            dkim_ok = dkim_ok or ((ds == [domain] and (not identities or identity_ok))
+                                  or (not ds and identity_ok))
         if not (dkim_ok and passes('dmarc', 'header.from', domain)
                 and passes('spf', 'smtp.mailfrom', envelope)):
             return 'authentication-not-passing-or-aligned'
