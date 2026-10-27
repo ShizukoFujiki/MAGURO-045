@@ -14,6 +14,22 @@
   Real `make test-dovecot-pilot` passed cursor reads over verified TLS alongside
   original MIME, account isolation, moves/deletion and unread-state checks.
 
+### Offline migration candidate manifest: 2026-10-27
+
+- Added a bounded private candidate builder/verifier for consistent legacy-store
+  and archive backups. It recomputes provenance and records explicit account
+  mapping, stable source/recipient identities, snapshot/digest binding and every
+  excluded message/archive. Held/local/unresolved mail is never silently selected.
+- Verification compares the complete recomputed document with strict JSON types;
+  forged checksums or authorization flags cannot approve delivery. No send or
+  approve operation exists; folder and historical date policies require review.
+- Fingerprints, inventory and evidence reads share one cumulative budget. Inputs
+  stay unchanged; private output is new/non-overwriting, with content-free stdout.
+- Full make test passed, including the initial ten synthetic manifest tests;
+  added budget-sharing and exclusion-free exit checks also pass separately.
+  Python compilation and git diff --check passed. No real backup scan or live
+  migration was performed. See docs/MAILBOX_MIGRATION_MANIFEST.md.
+
 ### Offline mailbox migration inventory: 2026-10-23
 
 - Added a bounded read-only backup inventory matching original archives and
