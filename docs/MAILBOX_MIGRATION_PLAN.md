@@ -36,6 +36,12 @@ and must not update acknowledgments, screening caches or delivery journals.
 Its private output should identify records by legacy ID and digest; avoid
 subjects, bodies, passwords and attachment contents in logs or public reports.
 
+The [offline candidate manifest](MAILBOX_MIGRATION_MANIFEST.md) adds explicit
+account mapping, snapshot binding, stable per-recipient identities and exclusion
+accounting. It verifies saved candidates against private backups but never
+authorizes or performs delivery. A consistent real backup review and the live
+handoff below remain required.
+
 Classify every record, with separate counts and explicit reasons:
 
 | Class | Required handling |

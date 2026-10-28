@@ -80,3 +80,7 @@ loss, dangling replies, framing, symlinks, permissions, special files, budgets,
 private non-overwriting reports, exit codes and unchanged input bytes/modes.
 Socket connections are forbidden during direct inventory tests. No real mail or
 production backup is used in these tests.
+
+The next review artifact is the [offline migration candidate manifest](MAILBOX_MIGRATION_MANIFEST.md),
+which recomputes this inventory, requires explicit account mapping and records
+all excluded items. Neither tool authorizes migration or opens mail connections.
