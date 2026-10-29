@@ -18,6 +18,7 @@ test: build/mailbridge
 	python3 tests/submission_from_filter.py
 	python3 tests/mailbox_delivery.py
 	python3 tests/mailbox_reconcile.py
+	python3 tests/mailbox_history.py
 	python3 tests/mailbox_api.py
 	python3 tests/mailbox_migration_manifest.py
 	python3 tests/mailbox_inventory.py
@@ -26,6 +27,8 @@ test-submission-config:
 	python3 tests/submission_config.py
 test-dovecot-pilot: build/mailbridge
 	python3 scripts/dovecot_pilot.py
+test-history-pilot: build/mailbridge
+	python3 scripts/dovecot_pilot.py --history-pilot
 clean:
 	rm -rf build
-.PHONY: all test clean test-submission-config test-dovecot-pilot
+.PHONY: all test clean test-submission-config test-dovecot-pilot test-history-pilot

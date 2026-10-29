@@ -44,6 +44,29 @@
   final outbound-local-reply handling adjustment, all eleven inventory tests
   passed. Whitespace checks passed. No real backup or live store was scanned.
 
+### Historical date/INBOX placement pilot: 2026-10-29
+
+- Added a proposed archive placement policy using exact gateway receivedAt,
+  normalized to UTC/whole seconds, with INBOX/unread placement. Missing/invalid
+  receipt evidence is held for review; sender Date and legacy import time are
+  not silent substitutes. Original MIME/Date headers remain unchanged.
+- Extended the isolated durable delivery journal with explicit method/placement
+  binding and opt-in account-bound IMAP APPEND. Fresh accepted appends require
+  read-only exact-MIME/INTERNALDATE evidence before delivered state. Wrong dates,
+  lost replies and ambiguous outcomes remain uncertain, with no automatic retry.
+- Recovery verifies historical dates even after folder moves. Existing LMTP
+  rows retain their state and default method; source identity cannot be reused
+  to reinterpret LMTP as APPEND or change date/folder to force another copy.
+- Full make test passed, including thirteen new historical tests, existing
+  LMTP/reconciliation tests and manifest/API/client coverage. Real
+  make test-history-pilot passed verified TLS, original HTML/two attachments,
+  account isolation, unread state, moved-folder/lost-reply recovery and two
+  APPEND attempts only. Python compilation/whitespace checks passed.
+- No production journal, real mailbox, manifest authorization or ingress changed.
+  Historical placement still needs binding into the reviewed manifest/restore
+  pipeline; local-message/reply exports and single-writer live cutover remain.
+  See docs/HISTORICAL_MAIL_PLACEMENT.md.
+
 ### Shared mailbox migration planning: 2026-10-23
 
 - Inspected legacy storage and archive/acknowledgment code. Documented a phased

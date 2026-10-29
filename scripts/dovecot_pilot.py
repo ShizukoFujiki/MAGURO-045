@@ -55,6 +55,8 @@ def main():
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
+    parser.add_argument('--history-pilot', action='store_true',
+                        help='Also verify journaled historical-date APPEND using synthetic mail')
     args = parser.parse_args()
     if args.extracted_root:
         ROOT = args.extracted_root.resolve()
@@ -277,6 +279,24 @@ service auth {{
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
                 {'pilot@hymecymeyseh.fun': password,
                  'other@hymecymeyseh.fun': other_password}, raw)
+            if args.history_pilot:
+                from mailbox_history_pilot import exercise
+
+                def historical_imap(address):
+                    passwords = {'pilot@hymecymeyseh.fun': password,
+                                 'other@hymecymeyseh.fun': other_password}
+                    if address not in passwords:
+                        raise ValueError('Only disposable pilot accounts are allowed')
+                    client = LocalTLS('postoffice.hymecymeyseh.fun', imap_port,
+                                      ssl_context=context, timeout=10)
+                    try:
+                        client.login(address, passwords[address])
+                    except Exception:
+                        client.shutdown()
+                        raise
+                    return client
+
+                exercise(base, imap=historical_imap)
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())

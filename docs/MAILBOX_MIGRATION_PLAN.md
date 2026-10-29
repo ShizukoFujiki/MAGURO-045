@@ -122,6 +122,12 @@ are accepted. Never claim zero loss or duplicate-free rollback without evidence.
 
 ## Next review gate
 
+Review the [historical date/INBOX placement pilot](HISTORICAL_MAIL_PLACEMENT.md)
+before binding placement into a real migration manifest. It proposes gateway
+receipt time rather than the visible Date header and refuses missing time
+evidence. LMTP still does not preserve historical INTERNALDATE; the opt-in
+APPEND pilot is isolated, not an approved live migration path.
+
 Review the offline inventory and its unresolved classes first. In parallel planning, define
 consistent enumeration, a whole-request deadline, credential lifecycle, quotas, stable
 cross-client identity, ingress acknowledgment and restore behavior. None of
