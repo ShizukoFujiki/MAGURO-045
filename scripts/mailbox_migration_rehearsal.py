@@ -15,11 +15,14 @@ import sqlite3
 
 from import_eml import encoded, parse_eml
 from mailbox_delivery import deliver, ReconciliationRequired
-from mailbox_inventory import inventory
+from mailbox_inventory import Reader, directory, write_report
+from mailbox_migration_manifest import (MAX_MANIFEST, candidate, fingerprint,
+                                        private_object, verify)
 from mailbox_reconcile import locate, MessageNotFound, reconcile
 
 ALIASES = {'maildev@hymecymeyseh.fun': 'pilot@hymecymeyseh.fun',
            'auroraixion@hymecymeyseh.fun': 'other@hymecymeyseh.fun'}
+ENVELOPE_SENDER = 'bounce+test=id@relay.example.test'
 
 
 def write(path, value):
@@ -61,11 +64,11 @@ def fixture(base):
         key = 'pending/' + archive_id + '.eml'
         write(spool / (archive_id + '.eml'), raw)
         write(spool / (archive_id + '.json'), {'key': key, 'size': len(raw),
-              'kv_metadata': {'envelopeTo': legacy_recipient}})
+              'kv_metadata': {'envelopeTo': legacy_recipient, 'envelopeFrom': ENVELOPE_SENDER}})
         write(spool / (archive_id + '.ack.json'), {'version': 1, 'state': 'imported',
               'key': key, 'source_key': digest, 'message_id': mid, 'recipient': legacy_recipient})
-        entries.append({'source_id': 'synthetic-migration-v1:' + digest,
-                        'recipient': target, 'sender': parsed['from'], 'raw': raw,
+        entries.append({'source_id': 'archive-sha256:' + digest,
+                        'recipient': target, 'sender': ENVELOPE_SENDER, 'raw': raw,
                         'legacy_recipient': legacy_recipient,
                         'legacy_id': mid, 'archive_id': archive_id, 'sha256': digest})
 
@@ -94,27 +97,34 @@ def backup_digest(store, spool):
             for root in (store, spool) for p in root.rglob('*') if p.is_file()}
 
 
-def verified_entries(report, entries):
-    """Select only the exact generated records, never treat inventory as approval."""
-    if report['delivery_authorized'] is not False or report['issues']:
-        raise ValueError('Unexpected synthetic inventory result')
-    verified = {m['legacy_id']: m for m in report['messages']
-                if m['classification'] == 'archive-verified'}
-    archives = {a['archive_id']: a for a in report['archives']
-                if a['classification'] == 'linked-verified'}
-    if (len(entries) != len(verified) or set(verified) != {e['legacy_id'] for e in entries}
-            or set(archives) != {e['archive_id'] for e in entries}
-            or len({(e['source_id'], e['recipient']) for e in entries}) != len(entries)):
-        raise ValueError('Synthetic replay selection differs from verified inventory')
-    for entry in entries:
-        archive = archives.get(entry['archive_id'])
-        if (not archive or archive['legacy_id'] != entry['legacy_id']
-                or archive['source_sha256'] != entry['sha256']
-                or verified[entry['legacy_id']]['source_sha256'] != entry['sha256']
-                or hashlib.sha256(entry['raw']).hexdigest() != entry['sha256']
-                or entry['source_id'] != 'synthetic-migration-v1:' + entry['sha256']
-                or ALIASES.get(entry['legacy_recipient']) != entry['recipient']):
-            raise ValueError('Synthetic replay evidence changed')
+def verified_entries(store, spool, path, expected):
+    """Materialize a verified candidate only for this exact generated fixture.
+
+    The candidate is still non-authorizing. The harness permits only its two
+    known synthetic originals and disposable aliases, with no real input CLI.
+    All raw bytes are checked and loaded before any delivery connection opens.
+    """
+    reader = Reader()
+    saved = private_object(path, reader, MAX_MANIFEST)
+    current = candidate(store, spool, ALIASES, reader=reader)
+    verify(saved, current)
+    entries = []
+    with directory(spool) as fd:
+        for entry in current['entries']:
+            raw = reader.read(fd, entry['archive_id'] + '.eml', 25 * 1024 * 1024)
+            if hashlib.sha256(raw).hexdigest() != entry['source_sha256']:
+                raise ValueError('Original changed after candidate verification')
+            entries.append({'source_id': entry['source_id'], 'recipient': entry['recipient'],
+                            'sender': entry['envelope_sender'], 'raw': raw,
+                            'legacy_recipient': entry['legacy_recipient'],
+                            'legacy_id': entry['legacy_id'], 'archive_id': entry['archive_id'],
+                            'sha256': entry['source_sha256']})
+    if (entries != expected or len(entries) != 2
+            or {entry['recipient'] for entry in entries} != {
+                'pilot@hymecymeyseh.fun', 'other@hymecymeyseh.fun'}):
+        raise ValueError('Candidate differs from the exact synthetic fixture')
+    if fingerprint(store, spool, reader) != current['snapshot_sha256']:
+        raise ValueError('Backups changed while loading verified originals')
     return entries
 
 
@@ -146,13 +156,16 @@ def verify_checkpoint(journal, entries, imap):
 
 def exercise(base, *, lmtp, imap, checkpoint):
     """Use only harness-created accounts, listeners, snapshots and synthetic data."""
-    store, spool, entries = fixture(base / 'migration-fixture')
+    store, spool, expected = fixture(base / 'migration-fixture')
     before = backup_digest(store, spool)
-    report = inventory(store, spool)
-    assert report['counts']['messages'] == {
+    manifest = candidate(store, spool, ALIASES)
+    assert manifest['inventory_counts']['messages'] == {
         'archive-verified': 2, 'local-or-unlinked-legacy': 1, 'unresolved': 1}
-    assert report['counts']['archives'] == {'linked-verified': 2, 'held-or-unacknowledged': 1}
-    entries = verified_entries(report, entries)
+    assert manifest['inventory_counts']['archives'] == {'linked-verified': 2, 'held-or-unacknowledged': 1}
+    assert len(manifest['excluded_messages']) == 2 and len(manifest['excluded_archives']) == 1
+    path = base / 'migration-candidate.json'
+    write_report(path, manifest)
+    entries = verified_entries(store, spool, path, expected)
     journal = base / 'migration-journal'
     sends = 0
 
@@ -191,6 +204,7 @@ def exercise(base, *, lmtp, imap, checkpoint):
     def no_send():
         raise AssertionError('Rehearsal replay attempted duplicate LMTP delivery')
 
+    entries = verified_entries(store, spool, path, expected)
     for entry in entries:
         assert send(entry, no_send)['state'] == 'delivered'
     evidence = verify_checkpoint(journal, entries, imap)
@@ -217,6 +231,7 @@ def exercise(base, *, lmtp, imap, checkpoint):
     except MessageNotFound:
         pass
     restore()
+    entries = verified_entries(store, spool, path, expected)
     verify_checkpoint(journal, entries, imap)
 
     with closing(sqlite3.connect(journal / 'delivery.sqlite')) as db:
@@ -228,12 +243,13 @@ def exercise(base, *, lmtp, imap, checkpoint):
     except ReconciliationRequired:
         pass
     restore()
+    entries = verified_entries(store, spool, path, expected)
     verify_checkpoint(journal, entries, imap)
     for entry in entries:
         assert send(entry, no_send)['state'] == 'delivered'
     assert sends == 2, 'Excluded records or retries caused an extra delivery'
     assert backup_digest(store, spool) == before, 'Rehearsal changed its backup inputs'
-    print('PASS: synthetic migration inventory exclusions, exact original MIME, '
+    print('PASS: saved candidate verification and exclusions, exact original MIME, '
           'per-recipient identity, isolated accounts, uncertain-acceptance recovery, '
           'duplicate-free replay, unread state, paired stopped-service restore, '
           'and mailbox/journal mismatch gates; two LMTP attempts only.')

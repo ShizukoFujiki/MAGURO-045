@@ -14,6 +14,22 @@
   Real `make test-dovecot-pilot` passed cursor reads over verified TLS alongside
   original MIME, account isolation, moves/deletion and unread-state checks.
 
+### Offline migration candidate manifest: 2026-10-27
+
+- Added a bounded private candidate builder/verifier for consistent legacy-store
+  and archive backups. It recomputes provenance and records explicit account
+  mapping, stable source/recipient identities, snapshot/digest binding and every
+  excluded message/archive. Held/local/unresolved mail is never silently selected.
+- Verification compares the complete recomputed document with strict JSON types;
+  forged checksums or authorization flags cannot approve delivery. No send or
+  approve operation exists; folder and historical date policies require review.
+- Fingerprints, inventory and evidence reads share one cumulative budget. Inputs
+  stay unchanged; private output is new/non-overwriting, with content-free stdout.
+- Full make test passed, including the initial ten synthetic manifest tests;
+  added budget-sharing and exclusion-free exit checks also pass separately.
+  Python compilation and git diff --check passed. No real backup scan or live
+  migration was performed. See docs/MAILBOX_MIGRATION_MANIFEST.md.
+
 ### Offline mailbox migration inventory: 2026-10-23
 
 - Added a bounded read-only backup inventory matching original archives and
@@ -818,3 +834,22 @@ administrator shell scripts pass `bash -n`, and `git diff --check` is clean.
 
 - Validation: full make test, make test-migration-rehearsal, Python compilation
   and git diff --check passed on current main plus this branch.
+
+### Manifest-connected disposable replay: 2026-10-28
+
+- Integrated main's merged offline candidate builder into the still-open PR #19
+  rehearsal. Generated candidates are saved privately, reloaded and fully
+  recomputed before original bytes are loaded and before replay after restore.
+- Replaced the separate synthetic source namespace with archive-sha256 plus
+  recipient, matching the candidate contract. LMTP/journal sender comes from
+  archived envelope metadata, which intentionally differs from visible From.
+- The fixed synthetic fixture remains the only authorization boundary; saved
+  candidates still say delivery_authorized false. Changed recipients/checksums,
+  omitted exclusions, stale backups and arbitrary fixture changes are rejected.
+- Eight direct rehearsal tests and twelve manifest tests pass, including actual
+  exercise preflight refusal before any delivery/IMAP/checkpoint connection.
+  No real mailbox, backup or production importer is used by these checks.
+- Validation after integration: full make test and real
+  make test-migration-rehearsal passed, including C API/terminal/TLS flows, exact
+  original MIME, envelope sender, two LMTP attempts, no duplicate replay and
+  paired stopped-service restore. Python compilation and whitespace checks passed.

@@ -36,11 +36,23 @@ account for all of them. Only the two exact generated verified records are
 selected; the inventory continues to report `delivery_authorized: false`.
 The fixture itself supplies synthetic replay authorization, not the inventory.
 
+The rehearsal now uses the merged offline manifest builder rather than a separate
+inventory-only selection format. It writes a mode-0600 candidate, reloads it and
+recomputes its provenance/mapping against the synthetic backup before loading
+original bytes. The loaded bytes are checked against the candidate and the exact
+two-message fixture; another final backup fingerprint catches observed changes
+during loading. Replays and restored checkpoints reverify that same saved
+candidate. It always remains `delivery_authorized: false`: only this test's fixed
+generated originals and disposable accounts are allowed by the harness.
+
 Both imports share identical original bytes but have different explicit envelope
 recipients. Static, test-only aliases map them to `pilot` and `other`. The visible
 To header intentionally names neither owner. Source ID plus recipient remains the
 delivery identity; the source digest alone must not collapse the two deliveries.
 Each original includes Unicode, plain text, HTML and a binary attachment.
+Source IDs use the manifest's `archive-sha256:<digest>` contract. The archived
+envelope sender intentionally differs from the visible From address; the journal
+and LMTP envelope must preserve the archived sender.
 
 The rehearsal then checks:
 
@@ -63,8 +75,12 @@ The rehearsal then checks:
 
 The portable `make test` suite also checks offline inventory selection against
 changed originals, ownership aliases, stable identities, held/unresolved evidence
-and duplicate selections. It checks incomplete, uncertain, corrupted and unmarked
-journal refusal before an IMAP connection. Sockets are forbidden in those tests.
+and duplicate selections. It now exercises the saved candidate/recomputation
+boundary and proves altered recipients, omitted exclusions and stale backups
+open no delivery, IMAP or checkpoint connection, even when a tamperer replaces
+the document's checksum. An authorization flag grants no permission. It also
+checks incomplete, uncertain, corrupted and unmarked journal refusal before an
+IMAP connection. Sockets are forbidden in those direct tests.
 
 ## Remaining live-migration work
 

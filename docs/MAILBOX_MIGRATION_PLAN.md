@@ -36,6 +36,12 @@ and must not update acknowledgments, screening caches or delivery journals.
 Its private output should identify records by legacy ID and digest; avoid
 subjects, bodies, passwords and attachment contents in logs or public reports.
 
+The [offline candidate manifest](MAILBOX_MIGRATION_MANIFEST.md) adds explicit
+account mapping, snapshot binding, stable per-recipient identities and exclusion
+accounting. It verifies saved candidates against private backups but never
+authorizes or performs delivery. A consistent real backup review and the live
+handoff below remain required.
+
 Classify every record, with separate counts and explicit reasons:
 
 | Class | Required handling |
@@ -62,7 +68,10 @@ missing originals, stale receipts, corruption, local replies and held mail.
 
 The [synthetic rehearsal](MAILBOX_MIGRATION_REHEARSAL.md) now exercises inventory
 exclusions, original-MIME replay to disposable accounts, retry/reconciliation,
-and stopped-service paired restore with mismatch refusal. It accepts no real
+and stopped-service paired restore with mismatch refusal. It consumes a saved
+candidate from the offline manifest builder, recomputing and verifying its
+evidence before replay and checking the loaded originals against the exact
+generated fixture. It accepts no real
 backup inputs. Historical dates, local-message exports, production restore and
 the live ingress handoff below remain outstanding.
 

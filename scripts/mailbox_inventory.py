@@ -103,8 +103,8 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def inventory(store, spool):
-    reader = Reader()
+def inventory(store, spool, *, reader=None):
+    reader = reader if reader is not None else Reader()
     messages, archives, issues = [], [], []
     with directory(store) as source, directory(spool) as archive_dir:
         for name in names(source):

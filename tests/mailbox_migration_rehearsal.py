@@ -1,6 +1,7 @@
 """Offline replay selection and checkpoint refusal; no real mail or sockets."""
 from contextlib import closing
 import copy
+import json
 from pathlib import Path
 import socket
 import sqlite3
@@ -12,8 +13,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from mailbox_delivery import deliver, ReconciliationRequired
 from mailbox_inventory import inventory
+from mailbox_inventory import write_report
+from mailbox_migration_manifest import candidate, digest
+import mailbox_migration_rehearsal as rehearsal
 from mailbox_migration_rehearsal import (backup_digest, fixture, verified_entries,
-                                         verify_checkpoint)
+                                         verify_checkpoint, ALIASES)
 
 
 class MigrationTests(unittest.TestCase):
@@ -23,10 +27,21 @@ class MigrationTests(unittest.TestCase):
         self.store, self.spool, self.entries = fixture(self.base / 'fixture')
         self.network = patch.object(socket.socket, 'connect', side_effect=AssertionError('Network forbidden'))
         self.network.start()
+        self.path = self.base / 'candidate.json'
+        write_report(self.path, candidate(self.store, self.spool, ALIASES))
 
     def tearDown(self):
         self.network.stop()
         self.temp.cleanup()
+
+    def selected(self):
+        return verified_entries(self.store, self.spool, self.path, self.entries)
+
+    def replace_candidate(self, saved):
+        saved = copy.deepcopy(saved)
+        saved.pop('manifest_sha256', None)
+        saved['manifest_sha256'] = digest(saved)
+        self.path.write_text(json.dumps(saved))
 
     def test_inventory_accounts_for_excluded_records_without_writing_inputs(self):
         before = backup_digest(self.store, self.spool)
@@ -36,34 +51,92 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(report['counts']['archives'], {
             'linked-verified': 2, 'held-or-unacknowledged': 1})
         self.assertFalse(report['delivery_authorized'])
-        self.assertEqual(verified_entries(report, self.entries), self.entries)
+        self.assertEqual(self.selected(), self.entries)
         self.assertEqual(backup_digest(self.store, self.spool), before)
         self.assertEqual(self.entries[0]['sha256'], self.entries[1]['sha256'])
         self.assertNotEqual(self.entries[0]['recipient'], self.entries[1]['recipient'])
+        self.assertTrue(self.entries[0]['source_id'].startswith('archive-sha256:'))
+        self.assertNotEqual(self.entries[0]['sender'], 'synthetic@example.test')
+        self.assertFalse(json.loads(self.path.read_bytes())['delivery_authorized'])
 
     def test_changed_original_alias_or_identity_refuses_replay_selection(self):
-        report = inventory(self.store, self.spool)
-        changes = {'raw': b'Changed original.\r\n', 'recipient': self.entries[1]['recipient'],
-                   'source_id': 'invented', 'sha256': '0' * 64}
+        original = json.loads(self.path.read_bytes())
+        changes = {'recipient': self.entries[1]['recipient'], 'source_id': 'invented',
+                   'source_sha256': '0' * 64, 'envelope_sender': 'other@example.test'}
         for key, value in changes.items():
             with self.subTest(key=key):
-                entries = copy.deepcopy(self.entries)
-                entries[0][key] = value
+                saved = copy.deepcopy(original)
+                saved['entries'][0][key] = value
+                self.replace_candidate(saved)
                 with self.assertRaises(ValueError):
-                    verified_entries(report, entries)
+                    self.selected()
+        saved = copy.deepcopy(original)
+        saved['entries'].append(copy.deepcopy(saved['entries'][0]))
+        self.replace_candidate(saved)
         with self.assertRaises(ValueError):
-            verified_entries(report, self.entries + [self.entries[0]])
+            self.selected()
 
     def test_held_or_unresolved_evidence_is_not_replay_permission(self):
-        for classification in ('held-or-unacknowledged', 'unresolved'):
-            report = inventory(self.store, self.spool)
-            report['archives'][0]['classification'] = classification
+        original = json.loads(self.path.read_bytes())
+        for key in ('excluded_messages', 'excluded_archives'):
+            saved = copy.deepcopy(original)
+            saved[key] = []
+            self.replace_candidate(saved)
             with self.assertRaises(ValueError):
-                verified_entries(report, self.entries)
-        report = inventory(self.store, self.spool)
-        report['messages'][0]['classification'] = 'unresolved'
+                self.selected()
+        saved = copy.deepcopy(original)
+        saved['delivery_authorized'] = True
+        self.replace_candidate(saved)
         with self.assertRaises(ValueError):
-            verified_entries(report, self.entries)
+            self.selected()
+
+    def test_changed_backups_and_changed_aliases_invalidate_saved_candidate(self):
+        body = self.store / ('1' * 32) / 'body'
+        original = body.read_bytes()
+        body.write_bytes(b'Changed body after candidate creation')
+        with self.assertRaises(ValueError):
+            self.selected()
+        body.write_bytes(original)
+        reversed_aliases = dict(zip(ALIASES, reversed(list(ALIASES.values()))))
+        with patch.object(rehearsal, 'ALIASES', reversed_aliases), self.assertRaises(ValueError):
+            self.selected()
+
+    def test_verified_candidate_alone_does_not_authorize_arbitrary_fixture(self):
+        other_store, other_spool, other_entries = fixture(self.base / 'other-fixture')
+        other_path = self.base / 'other-candidate.json'
+        write_report(other_path, candidate(other_store, other_spool, ALIASES))
+        # This other generated candidate verifies against its own backups, but
+        # is not the exact fixture the current synthetic harness approved.
+        different_expected = copy.deepcopy(other_entries)
+        different_expected[0]['raw'] += b'Unapproved bytes.\r\n'
+        with self.assertRaises(ValueError):
+            verified_entries(other_store, other_spool, other_path, different_expected)
+
+    def test_replay_preflight_refuses_stale_or_edited_candidates_before_connecting(self):
+        for mutation in ('recipient', 'exclusions', 'stale-backup'):
+            with self.subTest(mutation=mutation):
+                base = self.base / ('exercise-' + mutation)
+                base.mkdir(mode=0o700)
+
+                def edited(path, value):
+                    write_report(path, value)
+                    if mutation == 'stale-backup':
+                        (base / 'migration-fixture/store' / ('3' * 32) / 'body').write_bytes(b'changed')
+                    else:
+                        saved = copy.deepcopy(value)
+                        if mutation == 'recipient':
+                            saved['entries'][0]['recipient'] = 'third@hymecymeyseh.fun'
+                        else:
+                            saved['excluded_archives'] = []
+                        saved.pop('manifest_sha256')
+                        saved['manifest_sha256'] = digest(saved)
+                        path.write_text(json.dumps(saved))
+
+                def no_connection(*args):
+                    self.fail('Invalid candidate reached delivery, IMAP or checkpoint')
+
+                with patch.object(rehearsal, 'write_report', side_effect=edited), self.assertRaises(ValueError):
+                    rehearsal.exercise(base, lmtp=no_connection, imap=no_connection, checkpoint=no_connection)
 
     def create_journal(self):
         class LMTP:
