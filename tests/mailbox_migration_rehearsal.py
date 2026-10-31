@@ -138,6 +138,29 @@ class MigrationTests(unittest.TestCase):
                 with patch.object(rehearsal, 'write_report', side_effect=edited), self.assertRaises(ValueError):
                     rehearsal.exercise(base, lmtp=no_connection, imap=no_connection, checkpoint=no_connection)
 
+    def test_historical_selection_binds_gateway_date_and_rejects_missing_time(self):
+        selected = rehearsal.historical_entries(self.store, self.spool, self.path, self.entries)
+        self.assertEqual(selected[0]['placement'], selected[1]['placement'])
+        self.assertEqual(selected[0]['placement']['internaldate'], 1604554200)
+        for value in (None, '2020-11-05T00:30:00', 'invalid'):
+            meta_path = self.spool / (self.entries[0]['archive_id'] + '.json')
+            meta = json.loads(meta_path.read_bytes())
+            meta['kv_metadata']['receivedAt'] = value
+            meta_path.write_text(json.dumps(meta))
+            self.path.unlink()
+            write_report(self.path, candidate(self.store, self.spool, ALIASES))
+            with self.assertRaises(ValueError):
+                rehearsal.historical_entries(self.store, self.spool, self.path, self.entries)
+
+    def test_checkpoint_refuses_changed_delivery_method_or_date_before_imap(self):
+        journal = self.create_journal()
+        for method, placement in (('imap-append', None), ('lmtp', '{}')):
+            with closing(sqlite3.connect(journal / 'delivery.sqlite')) as db:
+                db.execute('UPDATE deliveries SET delivery_method=?,placement=?', (method, placement))
+                db.commit()
+            with self.assertRaises(ReconciliationRequired):
+                verify_checkpoint(journal, self.entries, self.no_imap)
+
     def create_journal(self):
         class LMTP:
             def sendmail(self, sender, recipients, raw):

@@ -7,9 +7,12 @@ import os
 from pathlib import Path
 import smtplib
 import sqlite3
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
 spec = importlib.util.spec_from_file_location(
     'delivery', Path(__file__).resolve().parents[1] / 'scripts/mailbox_delivery.py')

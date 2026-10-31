@@ -44,6 +44,29 @@
   final outbound-local-reply handling adjustment, all eleven inventory tests
   passed. Whitespace checks passed. No real backup or live store was scanned.
 
+### Historical date/INBOX placement pilot: 2026-10-29
+
+- Added a proposed archive placement policy using exact gateway receivedAt,
+  normalized to UTC/whole seconds, with INBOX/unread placement. Missing/invalid
+  receipt evidence is held for review; sender Date and legacy import time are
+  not silent substitutes. Original MIME/Date headers remain unchanged.
+- Extended the isolated durable delivery journal with explicit method/placement
+  binding and opt-in account-bound IMAP APPEND. Fresh accepted appends require
+  read-only exact-MIME/INTERNALDATE evidence before delivered state. Wrong dates,
+  lost replies and ambiguous outcomes remain uncertain, with no automatic retry.
+- Recovery verifies historical dates even after folder moves. Existing LMTP
+  rows retain their state and default method; source identity cannot be reused
+  to reinterpret LMTP as APPEND or change date/folder to force another copy.
+- Full make test passed, including thirteen new historical tests, existing
+  LMTP/reconciliation tests and manifest/API/client coverage. Real
+  make test-history-pilot passed verified TLS, original HTML/two attachments,
+  account isolation, unread state, moved-folder/lost-reply recovery and two
+  APPEND attempts only. Python compilation/whitespace checks passed.
+- No production journal, real mailbox, manifest authorization or ingress changed.
+  Historical placement still needs binding into the reviewed manifest/restore
+  pipeline; local-message/reply exports and single-writer live cutover remain.
+  See docs/HISTORICAL_MAIL_PLACEMENT.md.
+
 ### Shared mailbox migration planning: 2026-10-23
 
 - Inspected legacy storage and archive/acknowledgment code. Documented a phased
@@ -853,3 +876,41 @@ administrator shell scripts pass `bash -n`, and `git diff --check` is clean.
   make test-migration-rehearsal passed, including C API/terminal/TLS flows, exact
   original MIME, envelope sender, two LMTP attempts, no duplicate replay and
   paired stopped-service restore. Python compilation and whitespace checks passed.
+
+
+## October 31: combined historical manifest rehearsal
+
+Integrated PR19 and PR21 locally on `maildev/dated-manifest-rehearsal`, resolving
+Makefile and disposable Dovecot harness overlap. Added opt-in historical replay
+after saved-manifest verification, deriving proposed placement from gateway time
+bound to the same backup snapshot. Existing manifest remains non-authorizing.
+Checkpoint verification binds delivery method and placement and rechecks actual
+IMAP INTERNALDATE after paired restore. Includes lost-response recovery and
+refusal of changed journal dates; ten offline rehearsal tests and full make test
+passed. Real combined pilot verification recorded separately in session output.
+No real backup replay, cloud purchase, DNS change or production cutover.
+
+
+## October 31: deterministic local composition export
+
+Added pure `mailbox_local_export.export_record` for explicitly provenance-reviewed
+legacy compositions/replies. New MIME is versioned and clearly distinguished
+from original SMTP bytes; delivery remains unauthorized. Exact decoded body and
+binary attachment bytes, Unicode names, stable legacy Message-ID and generated
+MIME digest are retained. Reply links require reviewed target IDs; unresolved
+references remain explicit. Unsafe metadata, archive source keys, attachment
+mismatch and oversized MIME are refused. Six offline fixture tests pass.
+Snapshot-bound planning, per-account/folder copies and IMAP replay integration
+remain next steps. No live mail or server configuration changed.
+
+
+## October 31: local export planning and IMAP replay
+
+Added snapshot-bound non-authorizing local candidates with explicit provenance
+review, account/folder ownership, exact MIME digests, reply mapping and exclusion
+accounting. Expanded placement to explicit legacy-created Sent/INBOX copies.
+Eight focused planning tests and full regression suite pass. Disposable TLS IMAP
+rehearsal verifies four copies of two generated messages, reply links, exact bytes,
+historical dates, unread state, isolation, duplicate-free replay and paired
+stopped-service restore; missing mail/corrupted journal placement block replay.
+No real mailbox migration, cloud deployment or live ingestion change.

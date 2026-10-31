@@ -58,7 +58,14 @@ def main():
     parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
     parser.add_argument('--migration-rehearsal', action='store_true',
                         help='Also exercise synthetic inventory/replay and paired stopped-service restore')
+    parser.add_argument('--history-pilot', action='store_true')
+    parser.add_argument('--historical-replay', action='store_true', help='Verify historical APPEND and paired restore within synthetic manifest rehearsal')
+    parser.add_argument('--local-export-rehearsal', action='store_true')
     args = parser.parse_args()
+    if args.local_export_rehearsal and (args.migration_rehearsal or args.history_pilot):
+        parser.error('Run the local-export rehearsal separately')
+    if args.historical_replay and not args.migration_rehearsal:
+        parser.error('--historical-replay requires --migration-rehearsal')
     if args.extracted_root:
         ROOT = args.extracted_root.resolve()
     account = pwd.getpwuid(os.getuid()).pw_name
@@ -328,7 +335,7 @@ service auth {{
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
                 {'pilot@hymecymeyseh.fun': password,
                  'other@hymecymeyseh.fun': other_password}, raw)
-            if args.migration_rehearsal:
+            if args.migration_rehearsal or args.history_pilot or args.local_export_rehearsal:
                 from mailbox_migration_rehearsal import exercise
 
                 def migration_imap(address):
@@ -345,8 +352,15 @@ service auth {{
                         raise
                     return client
 
-                exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
-                         imap=migration_imap, checkpoint=checkpoint)
+                if args.local_export_rehearsal:
+                    from mailbox_local_rehearsal import exercise as local_exercise
+                    local_exercise(base, imap=migration_imap, checkpoint=checkpoint)
+                if args.history_pilot:
+                    from mailbox_history_pilot import exercise as history_exercise
+                    history_exercise(base, imap=migration_imap)
+                if args.migration_rehearsal:
+                    exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
+                             imap=migration_imap, checkpoint=checkpoint, historical=args.historical_replay)
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())

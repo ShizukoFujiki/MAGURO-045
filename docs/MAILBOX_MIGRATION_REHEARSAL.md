@@ -103,3 +103,20 @@ replacement for those mechanisms. Account provisioning, credential lifecycle,
 renewing TLS, quotas, deadlines and real external client acceptance also remain.
 
 The [migration plan](MAILBOX_MIGRATION_PLAN.md) remains the live-cutover gate.
+
+
+## Combined historical-date rehearsal
+
+Run `make test-dated-migration-rehearsal` in the integration branch containing
+both migration rehearsal and historical placement pilots. This opt-in synthetic
+mode verifies the saved non-authorizing manifest first, then derives proposed
+INBOX placement from gateway `receivedAt` metadata bound by the same snapshot.
+Missing or invalid receipt time aborts before delivery. It does not change the
+manifest schema or turn a candidate into authorization.
+
+Delivery uses journaled IMAP APPEND, verifies exact original MIME and historical
+INTERNALDATE, recovers a lost final reply without resending, and checks the date
+again after paired stopped-service mailbox/journal restore. Changed journal
+method/date, absent messages and uncertain state block replay. Only the two
+generated disposable fixture accounts are accepted; no real backup CLI exists.
+The ordinary LMTP rehearsal and separate historical pilot remain available.

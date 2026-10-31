@@ -6,6 +6,7 @@ here and only the pilot's two disposable accounts are eligible destinations.
 from contextlib import closing
 from email import policy
 from email.message import EmailMessage
+import imaplib
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ from mailbox_delivery import deliver, ReconciliationRequired
 from mailbox_inventory import Reader, directory, write_report
 from mailbox_migration_manifest import (MAX_MANIFEST, candidate, fingerprint,
                                         private_object, verify)
+from mailbox_placement import archived_placement, placement_json
 from mailbox_reconcile import locate, MessageNotFound, reconcile
 
 ALIASES = {'maildev@hymecymeyseh.fun': 'pilot@hymecymeyseh.fun',
@@ -64,7 +66,8 @@ def fixture(base):
         key = 'pending/' + archive_id + '.eml'
         write(spool / (archive_id + '.eml'), raw)
         write(spool / (archive_id + '.json'), {'key': key, 'size': len(raw),
-              'kv_metadata': {'envelopeTo': legacy_recipient, 'envelopeFrom': ENVELOPE_SENDER}})
+              'kv_metadata': {'envelopeTo': legacy_recipient, 'envelopeFrom': ENVELOPE_SENDER,
+                              'receivedAt': '2020-11-05T00:30:00.999-05:00'}})
         write(spool / (archive_id + '.ack.json'), {'version': 1, 'state': 'imported',
               'key': key, 'source_key': digest, 'message_id': mid, 'recipient': legacy_recipient})
         entries.append({'source_id': 'archive-sha256:' + digest,
@@ -128,25 +131,44 @@ def verified_entries(store, spool, path, expected):
     return entries
 
 
+def historical_entries(store, spool, path, expected):
+    """Opt-in proposed policy for exact synthetic inputs, never live authorization."""
+    entries = verified_entries(store, spool, path, expected)
+    reader = Reader()
+    before = fingerprint(store, spool, reader)
+    saved = private_object(path, reader, MAX_MANIFEST)
+    if before != saved['snapshot_sha256']:
+        raise ValueError('Historical inputs changed after manifest verification')
+    for entry in entries:
+        metadata = private_object(spool / (entry['archive_id'] + '.json'), reader, 65536)
+        entry['placement'] = archived_placement(metadata.get('kv_metadata'))
+    if fingerprint(store, spool, reader) != before:
+        raise ValueError('Historical inputs changed during placement selection')
+    return entries
+
+
 def verify_checkpoint(journal, entries, imap):
     """Read-only paired-state gate; a cached delivered receipt is not enough."""
     with closing(sqlite3.connect(f'file:{journal / "delivery.sqlite"}?mode=ro', uri=True)) as db:
         rows = db.execute('SELECT source_id,recipient,sender,digest,raw,state,delivery_id '
-                          'FROM deliveries').fetchall()
+                          ',delivery_method,placement FROM deliveries').fetchall()
     expected = {(e['source_id'], e['recipient']): e for e in entries}
     if (len(expected) != len(entries) or len(rows) != len(expected)
             or {(r[0], r[1]) for r in rows} != set(expected)):
         raise ReconciliationRequired('Checkpoint journal membership differs; no replay permitted')
     evidence = []
-    for source, recipient, sender, digest, raw, state, marker in rows:
+    for source, recipient, sender, digest, raw, state, marker, method, placement in rows:
         entry = expected[(source, recipient)]
         if (not isinstance(marker, str) or not re.fullmatch(r'[0-9a-f]{32}', marker)
                 or (sender, digest, raw, state) !=
                 (entry['sender'], entry['sha256'], entry['raw'], 'delivered')):
             raise ReconciliationRequired('Checkpoint journal evidence differs; no replay permitted')
+        planned = entry.get('placement')
+        if (method, placement) != (('imap-append', placement_json(planned)) if planned else ('lmtp', None)):
+            raise ReconciliationRequired('Checkpoint placement differs; no replay permitted')
         # The factory is supplied by the isolated, account-bound TLS harness.
         with imap(recipient) as client:
-            found = locate(client, marker, raw)
+            found = locate(client, marker, raw, internaldate=planned['internaldate'] if planned else None)
             assert client.select(found['mailbox'], readonly=True)[0] == 'OK'
             status, flags = client.uid('FETCH', str(found['uid']), '(FLAGS)')
             assert status == 'OK' and flags and all(b'\\Seen' not in row for row in flags)
@@ -154,8 +176,9 @@ def verify_checkpoint(journal, entries, imap):
     return evidence
 
 
-def exercise(base, *, lmtp, imap, checkpoint):
+def exercise(base, *, lmtp, imap, checkpoint, historical=False):
     """Use only harness-created accounts, listeners, snapshots and synthetic data."""
+    select_entries = historical_entries if historical else verified_entries
     store, spool, expected = fixture(base / 'migration-fixture')
     before = backup_digest(store, spool)
     manifest = candidate(store, spool, ALIASES)
@@ -165,20 +188,24 @@ def exercise(base, *, lmtp, imap, checkpoint):
     assert len(manifest['excluded_messages']) == 2 and len(manifest['excluded_archives']) == 1
     path = base / 'migration-candidate.json'
     write_report(path, manifest)
-    entries = verified_entries(store, spool, path, expected)
+    entries = select_entries(store, spool, path, expected)
     journal = base / 'migration-journal'
     sends = 0
 
     def send(entry, connect):
         return deliver(journal, entry['source_id'], entry['sender'],
-                       entry['recipient'], entry['raw'], connect=connect)
+                       entry['recipient'], entry['raw'], connect=connect,
+                       placement=entry.get('placement'),
+                       account=entry['recipient'] if historical else None)
 
     def counted_lmtp():
         nonlocal sends
         sends += 1
-        return lmtp()
+        return imap(active_recipient) if historical else lmtp()
 
+    active_recipient = entries[0]['recipient']
     assert send(entries[0], counted_lmtp)['state'] == 'delivered'
+    active_recipient = entries[1]['recipient']
 
     class LostReply:
         def __init__(self):
@@ -188,13 +215,23 @@ def exercise(base, *, lmtp, imap, checkpoint):
             assert self.client.sendmail(sender, recipients, raw) == {}
             raise smtplib.SMTPServerDisconnected('Synthetic lost final reply')
 
+        def append(self, *args):
+            assert self.client.append(*args)[0] == 'OK'
+            raise imaplib.IMAP4.abort('Synthetic lost final APPEND reply')
+
+        def logout(self):
+            return self.client.logout()
+
+        def shutdown(self):
+            return self.client.shutdown()
+
         def close(self):
             self.client.close()
 
     try:
         send(entries[1], LostReply)
         raise AssertionError('Lost acceptance must remain uncertain')
-    except smtplib.SMTPServerDisconnected:
+    except (smtplib.SMTPServerDisconnected, imaplib.IMAP4.abort):
         pass
     second = entries[1]
     result = reconcile(journal, second['source_id'], second['recipient'],
@@ -204,7 +241,7 @@ def exercise(base, *, lmtp, imap, checkpoint):
     def no_send():
         raise AssertionError('Rehearsal replay attempted duplicate LMTP delivery')
 
-    entries = verified_entries(store, spool, path, expected)
+    entries = select_entries(store, spool, path, expected)
     for entry in entries:
         assert send(entry, no_send)['state'] == 'delivered'
     evidence = verify_checkpoint(journal, entries, imap)
@@ -231,7 +268,7 @@ def exercise(base, *, lmtp, imap, checkpoint):
     except MessageNotFound:
         pass
     restore()
-    entries = verified_entries(store, spool, path, expected)
+    entries = select_entries(store, spool, path, expected)
     verify_checkpoint(journal, entries, imap)
 
     with closing(sqlite3.connect(journal / 'delivery.sqlite')) as db:
@@ -243,13 +280,27 @@ def exercise(base, *, lmtp, imap, checkpoint):
     except ReconciliationRequired:
         pass
     restore()
-    entries = verified_entries(store, spool, path, expected)
+    entries = select_entries(store, spool, path, expected)
     verify_checkpoint(journal, entries, imap)
     for entry in entries:
         assert send(entry, no_send)['state'] == 'delivered'
+    if historical:
+        with closing(sqlite3.connect(journal / 'delivery.sqlite')) as db:
+            wrong = dict(entries[0]['placement'])
+            wrong['internaldate'] += 1
+            db.execute('UPDATE deliveries SET placement=?', (placement_json(wrong),))
+            db.commit()
+        try:
+            verify_checkpoint(journal, entries, imap)
+            raise AssertionError('Changed journal date must block replay')
+        except ReconciliationRequired:
+            pass
+        restore()
+        verify_checkpoint(journal, entries, imap)
     assert sends == 2, 'Excluded records or retries caused an extra delivery'
     assert backup_digest(store, spool) == before, 'Rehearsal changed its backup inputs'
     print('PASS: saved candidate verification and exclusions, exact original MIME, '
           'per-recipient identity, isolated accounts, uncertain-acceptance recovery, '
           'duplicate-free replay, unread state, paired stopped-service restore, '
-          'and mailbox/journal mismatch gates; two LMTP attempts only.')
+          'and mailbox/journal/date mismatch gates; two delivery attempts only. '
+          + ('Historical INTERNALDATE verified before and after restore.' if historical else 'LMTP mode.'))
