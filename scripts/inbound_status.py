@@ -6,11 +6,13 @@ from email import policy
 from email.parser import BytesParser
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
 from ack_inbound import private_bytes
 from fetch_inbound import DEFAULT_SPOOL, KEY, MAX_RAW
+from import_eml import IMPORT_HOLDS
 
 
 def inspect_message(path):
@@ -39,6 +41,23 @@ def inspect_message(path):
         else:
             row.update(status=status, reason='recorded-import', message_id=record.get('message_id'))
         break
+    if row['status'] == 'held' and row['reason'] in IMPORT_HOLDS:
+        row['reason_detail'] = IMPORT_HOLDS[row['reason']]
+        row['hold_category'] = ('importer-validation' if row['reason'] in (
+            'recipient-not-configured', 'invalid-message-sender') else 'importer-limitation')
+    recovery = path.with_suffix('.recovery.json')
+    if recovery.exists() and row['status'] in ('held', 'waiting'):
+        record = json.loads(private_bytes(recovery, 65536))
+        mid = record.get('message_id')
+        if (type(record.get('version')) is not int or record.get('version') != 1
+                or record.get('source_key') != digest
+                or record.get('recipient') != row['to']
+                or record.get('state') != 'forwarded-original'
+                or not isinstance(mid, str) or not re.fullmatch(r'[0-9a-f]{32}', mid)):
+            row.update(status='review', reason='recovery-record-invalid-or-mismatched')
+        else:
+            row.update(status='recovery-forward-recorded', original_status=row['status'],
+                       recovery_message_id=mid)
     return row
 
 
