@@ -77,6 +77,16 @@ class CacheTests(unittest.TestCase):
     def run_poll(self, **kwargs):
         return poll.poll_once(self.kv, self.spool, SENDERS, SINCE, '', '', **kwargs)
 
+    def test_exact_importer_hold_is_persisted_and_cached_without_delivery(self):
+        path, key = self.seed(raw=RAW.split(b'Hello from')[0])
+        counts = self.run_poll(sender_policy='authenticated')
+        self.assertEqual(counts['held'], 1)
+        self.assertEqual(counts['imported'], 0)
+        record = json.loads(path.with_suffix('.screen.json').read_text())
+        self.assertEqual(record['reason'], 'no-readable-message-body')
+        self.assertEqual(self.run_poll(sender_policy='authenticated')['cached'], 1)
+        self.assertEqual(self.kv.receipts, {})
+
     def test_101_warm_archives_need_one_list_and_no_per_key_reads(self):
         for n in range(1, 102):
             self.seed(n, processed=n <= 57)

@@ -17,7 +17,7 @@ import sys
 
 from ack_inbound import acknowledge, private_bytes, save_receipt
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ADDRESS, LIMIT, import_message, parse_eml
+from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -156,6 +156,8 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
         if not parsed['body'].strip():
             return 'no-plain-text-body'
         return 'eligible'
+    except ImportRejected as exc:
+        return exc.code
     except (ValueError, TypeError, AttributeError, IndexError, UnicodeError):
         return 'malformed-message-or-metadata'
 

@@ -143,5 +143,32 @@ class Screening(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_eml(raw.split(b'<head>')[0] + b'<script>hidden</script>', META['envelopeTo'])
 
+class HoldReasons(unittest.TestCase):
+    def test_authenticated_screenshot_only_reports_import_limit(self):
+        raw = RAW.split(b'Hello from')[0]
+        self.assertEqual(screen(raw, META, set(), SINCE, sender_policy='authenticated'),
+                         'no-readable-message-body')
+        # Authentication still takes priority over a parser limitation.
+        self.assertEqual(screen(raw.replace(b'dkim=pass', b'dkim=fail'), META,
+                                set(), SINCE, sender_policy='authenticated'),
+                         'authentication-not-passing-or-aligned')
+
+    def test_multiple_attachments_report_specific_limit_without_import(self):
+        from email.message import EmailMessage
+        from email.policy import SMTP
+        from import_eml import ImportRejected
+        m = EmailMessage(policy=SMTP)
+        m['From'] = 'sender@example.net'
+        m['To'] = META['envelopeTo']
+        m.set_content('Two screenshots')
+        for i in (1, 2):
+            m.add_attachment(bytes([i]), maintype='image', subtype='png', filename=f'{i}.png')
+        raw = RAW.split(b'From:')[0] + m.as_bytes()
+        self.assertEqual(screen(raw, META, set(), SINCE, sender_policy='authenticated'),
+                         'multiple-attachments-not-supported')
+        with self.assertRaises(ImportRejected) as caught:
+            parse_eml(raw, META['envelopeTo'])
+        self.assertEqual(caught.exception.code, 'multiple-attachments-not-supported')
+
 if __name__ == '__main__':
     unittest.main()
