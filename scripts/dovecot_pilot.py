@@ -2,6 +2,8 @@
 """Exercise installed Dovecot 2.4 packages locally; no live mail or system changes."""
 import argparse
 import base64
+from contextlib import contextmanager
+import fcntl
 import grp
 import hashlib
 import imaplib
@@ -19,7 +21,8 @@ import tempfile
 import time
 from email.message import EmailMessage
 from email import policy
-from mailbox_delivery import deliver
+from mailbox_delivery import deliver, private_file
+from mailbox_ingress_owner import locked, read as read_ownership, restore_paused
 from mailbox_reconcile import reconcile
 from mailbox_api_pilot import exercise as exercise_mailbox_api
 
@@ -61,7 +64,10 @@ def main():
     parser.add_argument('--history-pilot', action='store_true')
     parser.add_argument('--historical-replay', action='store_true', help='Verify historical APPEND and paired restore within synthetic manifest rehearsal')
     parser.add_argument('--local-export-rehearsal', action='store_true')
+    parser.add_argument('--canonical-ingress-pilot', action='store_true')
     args = parser.parse_args()
+    if args.canonical_ingress_pilot and (args.local_export_rehearsal or args.migration_rehearsal or args.history_pilot):
+        parser.error('Run canonical ingress pilot separately')
     if args.local_export_rehearsal and (args.migration_rehearsal or args.history_pilot):
         parser.error('Run the local-export rehearsal separately')
     if args.historical_replay and not args.migration_rehearsal:
@@ -225,6 +231,59 @@ service auth {{
                     restart()
             return restore
 
+        @contextmanager
+        def spool_gate(spool):
+            fd = private_file(spool / '.poll.lock')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield
+            finally:
+                os.close(fd)
+
+        ingress_checkpoints = 0
+
+        def ingress_checkpoint(journal, ownership, spool):
+            nonlocal ingress_checkpoints
+            ingress_checkpoints += 1
+            # Fixed generated fixture paths only; never a real restore CLI.
+            assert journal == base / 'canonical-ingress-journal'
+            assert ownership == base / 'ingress-owner' and spool == base / 'ingress-spool'
+            saved = base / ('ingress-checkpoint-' + str(ingress_checkpoints))
+            saved.mkdir(mode=0o700)
+            with spool_gate(spool), locked(ownership) as fd:
+                snapshot = read_ownership(fd)
+                assert all(s['owner'] == 'paused' for s in snapshot['accounts'].values())
+                stop()
+                try:
+                    shutil.copytree(base / 'mail', saved / 'mail')
+                    shutil.copytree(journal, saved / 'journal')
+                    shutil.copytree(spool, saved / 'spool', ignore=shutil.ignore_patterns('.poll.lock'))
+                finally:
+                    restart()
+
+            def restore():
+                with spool_gate(spool):
+                    with locked(ownership) as fd:
+                        current = read_ownership(fd)
+                    def restore_data():
+                        stop()
+                        try:
+                            shutil.rmtree(base / 'mail')
+                            shutil.copytree(saved / 'mail', base / 'mail')
+                            shutil.rmtree(journal)
+                            shutil.copytree(saved / 'journal', journal)
+                            for path in spool.iterdir():
+                                if path.name != '.poll.lock':
+                                    assert path.is_file() and not path.is_symlink()
+                                    path.unlink()
+                            for path in (saved / 'spool').iterdir():
+                                assert path.is_file() and not path.is_symlink()
+                                shutil.copy2(path, spool / path.name)
+                        finally:
+                            restart()
+                    return restore_paused(ownership, snapshot, current['generation'], restore_data)
+            return restore
+
         try:
             ready()
             auth_socket = base / 'run/submission-auth'
@@ -335,7 +394,10 @@ service auth {{
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
                 {'pilot@hymecymeyseh.fun': password,
                  'other@hymecymeyseh.fun': other_password}, raw)
-            if args.migration_rehearsal or args.history_pilot or args.local_export_rehearsal:
+            from mailbox_inspection_pilot import exercise as inspection_exercise
+            inspection_exercise(base, connect=LocalTLS, port=imap_port, original=raw,
+                                password=password, other_password=other_password)
+            if args.migration_rehearsal or args.history_pilot or args.local_export_rehearsal or args.canonical_ingress_pilot:
                 from mailbox_migration_rehearsal import exercise
 
                 def migration_imap(address):
@@ -352,6 +414,11 @@ service auth {{
                         raise
                     return client
 
+                if args.canonical_ingress_pilot:
+                    from mailbox_ingress_pilot import exercise as ingress_exercise
+                    ingress_exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
+                                     imap=migration_imap, password=password, imap_port=imap_port,
+                                     lmtp_port=lmtp_port, checkpoint=ingress_checkpoint)
                 if args.local_export_rehearsal:
                     from mailbox_local_rehearsal import exercise as local_exercise
                     local_exercise(base, imap=migration_imap, checkpoint=checkpoint)

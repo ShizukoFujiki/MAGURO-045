@@ -35,6 +35,20 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(result['message_id'], 'a'*32)
             ack.assert_called_once()
 
+    def test_manual_review_cannot_override_paused_account_ownership(self):
+        from mailbox_ingress_owner import initialize, transition, OwnershipRequired
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'owner'
+            root.mkdir(mode=0o700)
+            initialize(root, ['maildev@hymecymeyseh.fun'])
+            transition(root, 'maildev@hymecymeyseh.fun', 0, 'legacy', 'paused')
+            with patch('review_inbound.read_receipt', return_value=None), patch('review_inbound.import_message') as importer, patch('review_inbound.acknowledge') as ack:
+                with self.assertRaises(OwnershipRequired):
+                    review(self.client(), Path(d), KEY, {**CONFIG, 'ingress_ownership': str(root)},
+                           'token', do_import=True)
+                importer.assert_not_called()
+                ack.assert_not_called()
+
     def test_mismatch_and_path_rejected(self):
         with tempfile.TemporaryDirectory() as d, patch('review_inbound.import_message') as importer:
             p = Path(d) / KEY.removeprefix('pending/')

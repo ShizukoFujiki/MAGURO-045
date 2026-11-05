@@ -20,7 +20,7 @@ from import_eml import ADDRESS, ALLOWED_RECIPIENTS, LIMIT, encoded, parse_eml
 ID = re.compile(r'[0-9a-f]{32}\Z')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-ARCHIVE = re.compile('(' + UUID + r')\.(eml|json|ack\.json|screen\.json|poll-cache\.json)\Z')
+ARCHIVE = re.compile('(' + UUID + r')\.(eml|json|ack\.json|canonical-ack\.json|screen\.json|canonical-screen\.json|poll-cache\.json|canonical-poll-cache\.json|recovery\.json)\Z')
 MAX_ENTRIES = 10000
 MAX_INPUT = 512 * 1024 * 1024
 
@@ -171,6 +171,16 @@ def inventory(store, spool, *, reader=None):
                 # Sidecars are evidence only; never grant delivery permission.
                 reader.obj(archive_dir, stem + '.screen.json', optional=True)
                 reader.obj(archive_dir, stem + '.poll-cache.json', optional=True)
+                reader.obj(archive_dir, stem + '.canonical-screen.json', optional=True)
+                reader.obj(archive_dir, stem + '.canonical-poll-cache.json', optional=True)
+                # A recovery forward is not proof of a normal original import.
+                reader.obj(archive_dir, stem + '.recovery.json', optional=True)
+                canonical_receipt = reader.obj(archive_dir, stem + '.canonical-ack.json', optional=True)
+                if canonical_receipt is not None:
+                    # This inventory verifies legacy C-store imports only. A
+                    # canonical receipt cannot substitute for that evidence.
+                    item['reasons'].append('canonical-receipt-requires-backend-review')
+                    continue
                 receipt = reader.obj(archive_dir, stem + '.ack.json', optional=True)
                 if receipt is None:
                     item['classification'] = 'held-or-unacknowledged'
