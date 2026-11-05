@@ -16,8 +16,10 @@ import re
 import sys
 
 from ack_inbound import acknowledge, private_bytes, save_receipt
+from mailbox_ingress_owner import legacy_writer, read as read_ownership
+from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ADDRESS, LIMIT, import_message, parse_eml
+from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -28,7 +30,8 @@ def cache_policy(senders, not_before, return_path_domains, sender_policy):
     policy = json.dumps([sorted(senders), not_before.isoformat(),
                          return_path_domains or {}, sender_policy], sort_keys=True).encode()
     code = b''.join((ROOT / 'scripts' / name).read_bytes() for name in (
-        'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py'))
+        'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py',
+        'mailbox_ingress_owner.py'))
     return hashlib.sha256(policy + code).hexdigest()
 
 
@@ -66,15 +69,33 @@ def timestamp(value):
     return result
 
 
-def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_policy='allowlist'):
+def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_policy='allowlist',
+           *, canonical_accounts=None):
     """Only for bytes fetched from our trusted Cloudflare archive, never arbitrary EML.
 
     Trust the gateway's unique mx.cloudflare.net result, not another hop's result.
     Ambiguous/unsupported authentication syntax fails closed to manual review.
+    An explicit canonical_accounts set opts into complete MIME screening without
+    legacy extraction; ordinary polling never supplies it. The recipient must
+    match the trusted envelope and the caller's configured canonical account set.
     """
     try:
-        if len(raw) > LIMIT:
-            return 'message-too-large'
+        canonical_mime = canonical_accounts is not None
+        if canonical_mime:
+            if (not isinstance(canonical_accounts, (set, frozenset)) or not canonical_accounts
+                    or len(canonical_accounts) > 100
+                    or any(not isinstance(a, str) or len(a) > 254 or not ADDRESS.fullmatch(a)
+                           for a in canonical_accounts)):
+                return 'invalid-canonical-recipient-policy'
+            if metadata.get('envelopeTo') not in canonical_accounts:
+                return 'recipient-not-configured'
+        if len(raw) > (MAX_RAW if canonical_mime else LIMIT):
+            return 'canonical-message-too-large' if canonical_mime else 'message-too-large'
+        if canonical_mime:
+            remainder = raw.replace(b'\r\n', b'')
+            if (not raw.endswith(b'\r\n') or b'\r' in remainder or b'\n' in remainder
+                    or re.search(rb'(?im)^x-mailbridge-delivery-id[ \t]*:', raw.split(b'\r\n\r\n', 1)[0])):
+                return 'canonical-source-format-review'
         if timestamp(metadata.get('receivedAt')) < not_before:
             return 'historical-message-review'
         message = BytesParser(policy=policy.default).parsebytes(raw)
@@ -128,15 +149,24 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
         dkim = [c for c in clauses if re.match(r'dkim\s*=', c)]
         dkim_ok = False
-        if len(dkim) == 1 and re.match(r'dkim\s*=\s*pass(?:\s|$)', dkim[0]):
-            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', dkim[0])
-            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', dkim[0])
+        for clause in dkim:
+            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', clause)
+            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', clause)
+            # Multiple signatures are normal (RFC 8601 / RFC 6008). Keep each
+            # result separate: an unrelated relay signature cannot authenticate
+            # the From domain, nor supply identity to another result.
+            if (len(ds) > 1 or len(identities) > 1 or not (ds or identities)
+                    or (identities and identities[0].count('@') != 1)
+                    or (ds and identities and ds[0] != identities[0].rsplit('@', 1)[1])):
+                return 'authentication-not-passing-or-aligned'
+            if not re.match(r'dkim\s*=\s*pass(?:\s|$)', clause):
+                continue
             # RFC 8601 permits header.i; Cloudflare currently reports that form.
             # Reject duplicated or conflicting identities rather than picking one.
             identity_ok = (len(identities) == 1 and identities[0].count('@') == 1
                            and identities[0].rsplit('@', 1)[1] == domain)
-            dkim_ok = ((ds == [domain] and (not identities or identity_ok))
-                       or (not ds and identity_ok))
+            dkim_ok = dkim_ok or ((ds == [domain] and (not identities or identity_ok))
+                                  or (not ds and identity_ok))
         if not (dkim_ok and passes('dmarc', 'header.from', domain)
                 and passes('spf', 'smtp.mailfrom', envelope)):
             return 'authentication-not-passing-or-aligned'
@@ -150,18 +180,24 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
                 if sender_policy == 'allowlist':
                     return 'attachment-review'
                 continue
-            if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
+            if not canonical_mime and part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
                 return 'unsupported-content-review'
+        if canonical_mime:
+            # Preserve complete MIME, without passing through the decoded legacy
+            # body/one-attachment representation. All gateway checks above remain.
+            return 'eligible'
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
         if not parsed['body'].strip():
             return 'no-plain-text-body'
         return 'eligible'
+    except ImportRejected as exc:
+        return exc.code
     except (ValueError, TypeError, AttributeError, IndexError, UnicodeError):
         return 'malformed-message-or-metadata'
 
 
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
-              return_path_domains=None, sender_policy='allowlist', refresh=False):
+              return_path_domains=None, sender_policy='allowlist', refresh=False, ingress_ownership=None):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
@@ -209,14 +245,16 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                         raise ValueError('Archived raw differs from acknowledgment')
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
-                        acknowledge(client, path, receipt['message_id'], url, token)
+                        with legacy_writer(ingress_ownership, receipt['recipient']):
+                            acknowledge(client, path, receipt['message_id'], url, token)
                     remember('processed')
                     counts['processed'] += 1
                     continue
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
-                    acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
+                    with legacy_writer(ingress_ownership, local['recipient']):
+                        acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
                     remember('processed')
                     counts['processed'] += 1
                     continue
@@ -235,8 +273,9 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     continue
                 counts['eligible'] += 1
                 if not dry_run:
-                    mid = import_message(path, metadata['envelopeTo'], url, token)
-                    acknowledge(client, path, mid, url, token)
+                    with legacy_writer(ingress_ownership, metadata['envelopeTo']):
+                        mid = import_message(path, metadata['envelopeTo'], url, token)
+                        acknowledge(client, path, mid, url, token)
                     counts['imported'] += 1
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
                 # Do not log attacker-controlled subjects, addresses, content or secrets.
@@ -254,6 +293,12 @@ def load_config(path):
         raise ValueError('sender_policy must be allowlist or authenticated')
     if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
         raise ValueError('allowed_senders must be a list of lowercase email addresses')
+    if 'ingress_ownership' in config:
+        root = config['ingress_ownership']
+        if not isinstance(root, str) or not Path(root).is_absolute():
+            raise ValueError('ingress_ownership must be an explicit absolute checkpoint directory')
+        with directory(root) as fd:
+            read_ownership(fd)
     validate_return_path_domains(config.get('return_path_domains', {}), senders)
     timestamp(config.get('not_before'))
     for name in ('cloudflare_account_id', 'kv_namespace_id'):
@@ -303,7 +348,8 @@ def main():
     result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
                        args.url, token, dry_run=args.dry_run,
                        return_path_domains=config.get('return_path_domains', {}),
-                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh)
+                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh,
+                       ingress_ownership=config.get('ingress_ownership'))
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)

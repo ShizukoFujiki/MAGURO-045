@@ -6,6 +6,13 @@ build/mailbridge: src/main.c
 	mkdir -p build
 	$(CC) $(CFLAGS) $< -o $@
 test: build/mailbridge
+	python3 tests/mailbox_restore_evidence.py
+	python3 tests/canonical_launch.py
+	python3 tests/canonical_poll.py
+	python3 tests/versioned_receipts.py
+	python3 tests/canonical_screening.py
+	python3 tests/inspect_mail.py
+	python3 tests/mailbox_canonical_ingress.py
 	python3 tests/mailbox_local_export.py
 	python3 tests/mailbox_local_plan.py
 	python3 tests/integration.py
@@ -45,3 +52,8 @@ test-local-export-rehearsal: build/mailbridge
 	python3 scripts/dovecot_pilot.py --local-export-rehearsal
 
 .PHONY: test-local-export-rehearsal
+
+test-canonical-ingress-pilot: build/mailbridge
+	python3 scripts/dovecot_pilot.py --canonical-ingress-pilot
+
+.PHONY: test-canonical-ingress-pilot

@@ -914,3 +914,153 @@ rehearsal verifies four copies of two generated messages, reply links, exact byt
 historical dates, unread state, isolation, duplicate-free replay and paired
 stopped-service restore; missing mail/corrupted journal placement block replay.
 No real mailbox migration, cloud deployment or live ingestion change.
+
+
+## November development: explicit hold/recovery reporting
+
+Added stable importer rejection codes propagated into saved screening decisions,
+with fixed explanations in the local status report. Authentication/spam/historical
+screening still precedes parser limitations; cache invalidation includes changed
+code. Added validated recovery-forward sidecar reporting that preserves original
+hold state and normal import receipt precedence. Recovery evidence is not an
+upstream import acknowledgment or inventory proof of normal import. Full make
+test passed; focused cases cover persistence/cache, specific attachment/body
+limits, recovery mismatches and inventory separation. See INBOUND_HOLD_REASONS.md.
+Not deployed: live active recipients and DKIM fixes require integration first.
+Recipient notifications/public quarantine and removal of legacy MIME limits remain
+outstanding. No new messages released, forwarded or bounced by this development.
+
+
+## November 1: proposed canonical ingress gate and receipt pilot
+
+Added private cooperating ownership checkpoint transitions (legacy/paused/canonical),
+nonblocking writer exclusion, stale-generation checks and reviewed-resume digest
+assertions. Proposed canonical ingress verifies remote original/envelope, invokes
+screening, requires durable delivered journal plus fresh exact TLS IMAP evidence,
+rechecks remote input, and writes a distinct proposed v2 receipt. Twelve focused
+tests and full regression suite pass. Real disposable Dovecot pilot preserves a
+screenshot-only two-attachment message and recovers lost acknowledgment response
+with one LMTP delivery/one receipt write. Upstream adapter/screening are simulated.
+Not live: old poll/review commands do not yet participate, gateway-only screening
+and versioned real/local receipt contracts remain required. No production receipt,
+account routing, service or Cloudflare configuration changed.
+
+
+## November 1: password-based header/source inspection
+
+Added read-only direct IMAP client with hidden mailbox-password prompt, mandatory
+certificate/hostname checks, no API token, UID/UIDVALIDITY binding, PEEK header-only
+fetch and exact stored-source download. Private output is exclusive 0600 and
+never overwrites. Latest-20 listing includes sender/subject/date within a 1,000-UID
+folder cap. Seven fixture tests and full regression suite passed; actual disposable
+Dovecot test verified login, exact source/header fetch, unread state, account
+isolation and stale UIDVALIDITY refusal, including final literal-size checks.
+No public service or portal deployed. Current legacy mail/held archives are not
+exposed by this client. Public TLS, credentials, canonical cutover, mobile-client
+acceptance and ordinary-user browser operations remain outstanding.
+See PASSWORD_MAIL_INSPECTION.md for commands and current platform/size limits.
+
+
+## November 1: canonical gateway screening without legacy extraction
+
+Integrated the multiple-DKIM source/tests from PR18 into this development stack.
+Added explicit canonical-account screening mode with exact envelope ownership,
+25 MiB original cap, CRLF/reserved-marker checks and complete MIME preservation;
+default legacy polling retains its 16 MiB decoded importer and limits. Gateway
+trace, aligned DKIM, SPF/DMARC, spam score, historical cutoff and MIME checks
+remain; allowlist attachment review is not relaxed. Eight canonical policy tests,
+thirteen inbound screening tests and full make test passed. Real disposable
+canonical ingress pilot now uses the actual policy parser with generated gateway
+assertions, then exact LMTP/TLS IMAP proof and proposed v2 acknowledgment.
+No real gateway, credentials, receipt schema or live poller deployment changed.
+Version-aware remote/local receipts and guarded legacy/review integration remain
+next; null-sender/forwarding policy still needs explicit review for public use.
+
+
+## November 2: versioned ingress receipts and guarded legacy paths
+
+Implemented strict backend-aware v1/v2 receipt decoding: legacy default rejects
+canonical evidence, canonical requires explicit accounts and exact schema/source
+identity, duplicate JSON properties/boolean versions are refused. Added the
+CanonicalArchive adapter with remote/local conflict checks, original/envelope
+comparison and private fsynced .canonical-ack.json recovery after remote success.
+The actual disposable LMTP/TLS IMAP pilot now uses that adapter against simulated
+upstream KV, recovering a lost response with one delivery/one receipt write.
+
+Legacy polling and manual review now honor optional ingress_ownership configuration
+and hold its gate through imports and acknowledgment/recovery writes. Default
+configuration remains unchanged. Tests prove paused/transferred accounts cannot
+be imported by these guarded paths and ownership cannot change mid-import/ack.
+Status distinguishes canonical receipt records and conflicting backends; legacy
+inventory excludes canonical evidence for separate review. Eight codec/adapter
+tests, focused poll/review/status/inventory checks and full make test pass.
+
+No live poller, receipt, account ownership or service configuration changed.
+Canonical dispatcher, v1 historical source assignment, remaining administrative
+writer controls and reviewed cutover/restore still needed before real delivery.
+Individual production mailbox logins remain unprovisioned.
+
+
+## November 2: canonical polling dispatcher
+
+Added injected canonical poll_once with explicit canonical-owned accounts, disjoint
+private paths, shared spool lock, default dry-run, gateway full-MIME screening,
+versioned receipt recovery and canonical delivery coordinator. Collector optionally
+filters accounts and inspects both versions while legacy defaults remain intact.
+V1 history is not automatically replayed. Recorded canonical receipts are schema/
+account/hash checked without per-key remote reads; fresh verification is explicit.
+Held caches bind code/policy/source/metadata/ownership generation, never authorize
+delivery. Enumeration/byte budgets bound work, and fixed canonical failure reasons
+are reported without bodies/exception text.
+
+Nine dispatcher tests, updated status tests and full make test pass. Actual
+disposable Dovecot pilot now invokes the dispatcher, preserving a screenshot-only
+two-attachment original and recovering a lost upstream acknowledgment with one
+LMTP delivery/one receipt write plus local canonical evidence. No production
+launcher, scheduler, account ownership, login or Cloudflare setting changed.
+Historical assignment, reviewed launch configuration and cutover/rollback/restore
+rehearsal remain next. See CANONICAL_POLLING.md for bounded-backlog/latency limits.
+
+
+## November 2: reviewed launch and paused cutover/restore rehearsal
+
+Added strict private canonical launch configuration and one-shot CLI: local-only
+check reports a digest bound to config, captured credentials/CA, ownership and
+implementation; default dispatch is dry-run, apply requires the exact reviewed
+digest and unchanged ownership fingerprint. Backend targets stay loopback and
+IMAP certificate/hostname checks remain mandatory. No credentials in arguments.
+
+Added paused ownership restoration that preserves lock inode and strictly advances
+generation; failed data restoration remains paused and never authorizes resume.
+Actual disposable Dovecot pilot now invokes reviewed launch with private generated
+config/password/CA, pauses both participants, snapshots mail/journal/spool together
+with Dovecot stopped, refuses missing mail/uncertain journal, restores paired state,
+rejects stale generation and verifies without resend. Legacy ownership rollback
+blocks the canonical poller; this is not proof of a complete reverse migration.
+Six focused launch/restore tests, full make test and real protocol rehearsal pass.
+
+No production cloud resources, services, credentials, ownership or DNS changed.
+Real backup evidence, historical assignment, all-writer maintenance controls,
+post-checkpoint recovery and actual mobile acceptance remain required. See
+CANONICAL_LAUNCH_REHEARSAL.md; sample config is intentionally invalid until reviewed.
+
+
+## November 2: post-checkpoint evidence and newer paired recovery
+
+Added read-only per-receipt restore evidence comparing exact archived bytes/envelope,
+v2 identity, bounded private journal proof and optional fresh TLS IMAP evidence.
+Missing/conflicting/uncertain/unreadable components remain explicit; even a verified
+result never authorizes delivery or promotes a journal state. Seven fixture tests
+cover these outcomes and prevent source/account mixups or server-error disclosure.
+
+Extended actual disposable Dovecot rehearsal to retain early and later paired
+checkpoints. A second message arrives/acks after the early backup. Restoring the
+older bundle leaves its upstream receipt but no journal/mailbox evidence; polling
+flags it without resending. Restoring the retained newer bundle recovers both
+messages, with two deliveries/two receipt writes total across all passes. Full
+make test and actual protocol rehearsal pass.
+
+No live recovery or production changes. This does not establish recovery if only
+the older image survives, active-client restore correctness or complete source
+inventory. Retention/backup evidence and remaining production writer controls
+still require review. See POST_CHECKPOINT_RECOVERY.md for the exact scenario.
