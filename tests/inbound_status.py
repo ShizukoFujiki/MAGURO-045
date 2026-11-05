@@ -55,6 +55,30 @@ class StatusTests(unittest.TestCase):
             sidecar('.ack.json', {'source_key': digest, 'message_id': 'b' * 32})
             self.assertEqual(inspect_message(p)['status'], 'imported')
 
+    def test_canonical_receipt_is_separate_from_legacy_and_conflicts_are_visible(self):
+        from mailbox_canonical_ingress import receipt
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / '01234567-89ab-cdef-0123-456789abcdef.eml'
+            raw = b'To: maildev@hymecymeyseh.fun\n\nBody'
+            p.write_bytes(raw)
+            p.chmod(0o600)
+            sha = hashlib.sha256(raw).hexdigest()
+            record = receipt('pending/' + p.name, sha, 'maildev@hymecymeyseh.fun', 'a' * 32)
+            q = p.with_suffix('.canonical-ack.json')
+            q.write_text(json.dumps(record))
+            q.chmod(0o600)
+            row = inspect_message(p)
+            self.assertEqual(row['status'], 'canonical-receipt-recorded')
+            self.assertEqual(row['delivery_id'], 'a' * 32)
+            self.assertIsNone(row['message_id'])
+            q.write_text(json.dumps({**record, 'recipient': 'other@example.test'}))
+            self.assertEqual(inspect_message(p)['reason'], 'canonical-receipt-invalid-or-mismatched')
+            q.write_text(json.dumps(record))
+            legacy = p.with_suffix('.ack.json')
+            legacy.write_text(json.dumps({'source_key': sha, 'message_id': 'b' * 32}))
+            legacy.chmod(0o600)
+            self.assertEqual(inspect_message(p)['reason'], 'multiple-backend-receipts')
+
     def test_private_file_and_mailbox_filter(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / '01234567-89ab-cdef-0123-456789abcdef.eml'
@@ -63,6 +87,21 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(report(Path(directory), 'other@example.com'), [])
             p.chmod(0o644)
             self.assertEqual(report(Path(directory))[0]['status'], 'error')
+
+    def test_canonical_screen_reason_is_visible_without_a_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / '01234567-89ab-cdef-0123-456789abcdef.eml'
+            raw = b'To: maildev@hymecymeyseh.fun\n\nBody'
+            p.write_bytes(raw)
+            p.chmod(0o600)
+            q = p.with_suffix('.canonical-screen.json')
+            q.write_text(json.dumps({'source_key': hashlib.sha256(raw).hexdigest(),
+                                    'reason': 'canonical-delivery-needs-review'}))
+            q.chmod(0o600)
+            row = inspect_message(p)
+            self.assertEqual(row['status'], 'held')
+            self.assertEqual(row['screening_backend'], 'dovecot')
+            self.assertEqual(row['reason'], 'canonical-delivery-needs-review')
 
 
 if __name__ == '__main__':

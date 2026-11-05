@@ -14,6 +14,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler
+from import_eml import ADDRESS, ALLOWED_RECIPIENTS
 
 KEY = re.compile(r'pending/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.eml\Z')
 MAX_RAW = 25 * 1024 * 1024
@@ -33,30 +34,55 @@ def receipt_key(key):
     return f'processed/{match.group(1)}.json'
 
 
-def read_receipt(client, key):
-    raw = client.get_value(receipt_key(key), missing_ok=True)
-    if raw is None:
-        return None
+def decode_receipt(raw, key, *, backend='legacy', accounts=None):
+    """Validate versioned evidence without treating one backend as the other."""
+    receipt_key(key)
+    if backend not in ('legacy', 'canonical', 'either'):
+        raise ValueError('Unsupported receipt backend')
     try:
-        receipt = json.loads(raw)
-        valid = (isinstance(receipt, dict) and receipt.get('version') == 1
-                 and receipt.get('state') == 'imported' and receipt.get('key') == key
-                 and isinstance(receipt.get('source_key'), str)
-                 and re.fullmatch(r'[0-9a-f]{64}', receipt['source_key'])
-                 and isinstance(receipt.get('message_id'), str)
-                 and re.fullmatch(r'[0-9a-f]{32}', receipt['message_id'])
-                 and receipt.get('recipient') in (
-                     'maildev@hymecymeyseh.fun',
-                     'minamigessel@hymecymeyseh.fun',
-                     'vilguinvyhypca@hymecymeyseh.fun',
-                     'jellyfindev@hymecymeyseh.fun',
-                     'claude@hymecymeyseh.fun',
-                     'codex@hymecymeyseh.fun', 'auroraixion@hymecymeyseh.fun'))
-    except (ValueError, UnicodeError):
+        if not isinstance(raw, bytes) or len(raw) > 4096:
+            raise ValueError('Receipt exceeds limit')
+        def unique(pairs):
+            value = {}
+            for k, v in pairs:
+                if k in value:
+                    raise ValueError('Duplicate receipt property')
+                value[k] = v
+            return value
+        receipt = json.loads(raw, object_pairs_hook=unique)
+        valid = (isinstance(receipt, dict) and type(receipt.get('version')) is int
+                 and receipt.get('key') == key and isinstance(receipt.get('source_key'), str)
+                 and re.fullmatch(r'[0-9a-f]{64}', receipt['source_key']))
+        if valid and receipt['version'] == 1:
+            valid = (backend in ('legacy', 'either') and receipt.get('state') == 'imported'
+                     and isinstance(receipt.get('message_id'), str)
+                     and re.fullmatch(r'[0-9a-f]{32}', receipt['message_id'])
+                     and receipt.get('recipient') in ALLOWED_RECIPIENTS)
+        elif valid and receipt['version'] == 2:
+            valid = (backend in ('canonical', 'either')
+                     and isinstance(accounts, (set, frozenset)) and 0 < len(accounts) <= 100
+                     and all(isinstance(a, str) and len(a) <= 254 and ADDRESS.fullmatch(a) for a in accounts)
+                     and set(receipt) == {'version', 'backend', 'state', 'key', 'source_key',
+                                          'recipient', 'source_id', 'delivery_id'}
+                     and receipt['backend'] == 'dovecot' and receipt['state'] == 'mailbox-verified'
+                     and receipt['recipient'] in accounts
+                     and receipt['source_id'] == 'archive-sha256:' + receipt['source_key']
+                     and isinstance(receipt['delivery_id'], str)
+                     and re.fullmatch(r'[0-9a-f]{32}', receipt['delivery_id']))
+        else:
+            valid = False
+    except (ValueError, TypeError, UnicodeError, RecursionError):
         valid = False
     if not valid:
         raise ValueError('Invalid acknowledgment receipt; archive left for review')
     return receipt
+
+
+def read_receipt(client, key, *, backend='legacy', accounts=None):
+    if backend not in ('legacy', 'canonical', 'either'):
+        raise ValueError('Unsupported receipt backend')
+    raw = client.get_value(receipt_key(key), missing_ok=True)
+    return None if raw is None else decode_receipt(raw, key, backend=backend, accounts=accounts)
 
 
 def prepare_spool(path):
@@ -75,7 +101,8 @@ def exclusive_write(path, data):
         os.fsync(output.fileno())
 
 
-def fetch_pending(client, spool, limit=100, *, listed=None):
+def fetch_pending(client, spool, limit=100, *, listed=None, recipients=None,
+                  receipt_backend='legacy', receipt_accounts=None):
     prepare_spool(spool)
     if limit < 1 or limit > 1000:
         raise ValueError('Limit must be between 1 and 1000')
@@ -91,6 +118,8 @@ def fetch_pending(client, spool, limit=100, *, listed=None):
                 continue
             ident = match.group(1)
             key = item['name']
+            if recipients is not None and item.get('metadata', {}).get('envelopeTo') not in recipients:
+                continue
             if listed is not None:
                 listed[key] = item.get('metadata', {})
             raw_path = spool / f'{ident}.eml'
@@ -100,7 +129,10 @@ def fetch_pending(client, spool, limit=100, *, listed=None):
             raw_exists = raw_path.exists()
             if raw_exists and meta_path.exists():
                 continue
-            if read_receipt(client, key) is not None:
+            receipt = read_receipt(client, key, backend=receipt_backend, accounts=receipt_accounts)
+            if receipt is not None and receipt.get('version') == 1:
+                continue
+            if receipt is not None and receipt_backend == 'legacy':
                 continue
             if raw_exists:
                 info = raw_path.lstat()

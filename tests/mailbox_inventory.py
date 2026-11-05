@@ -93,6 +93,15 @@ class InventoryTests(unittest.TestCase):
         recovery.chmod(0o644)
         self.assertEqual(self.run_inventory()['archives'][0]['classification'], 'unresolved')
 
+    def test_canonical_receipt_does_not_become_legacy_store_proof(self):
+        self.write(self.spool / (UID + '.canonical-ack.json'), {'version': 2})
+        report = self.run_inventory()
+        self.assertEqual(report['issues'], [])
+        archive = report['archives'][0]
+        self.assertEqual(archive['classification'], 'unresolved')
+        self.assertIn('canonical-receipt-requires-backend-review', archive['reasons'])
+        self.assertNotEqual(report['messages'][0]['classification'], 'archive-verified')
+
     def test_archive_match_is_offline_read_only_and_content_free(self):
         before = self.snapshot()
         report = self.run_inventory()

@@ -57,6 +57,20 @@ class Screening(unittest.TestCase):
         self.assertEqual(self.check(RAW.replace(b'header.d=example.net',
                                                b'header.d=example.net header.i=@example.net')), 'eligible')
 
+    def test_multiple_gateway_dkim_signatures(self):
+        for extra in (b'dkim=pass header.d=relay.net;',
+                      b'dkim=fail header.d=relay.net;'):
+            for signatures in (extra + b' dkim=pass header.i=@example.net;',
+                               b'dkim=pass header.i=@example.net; ' + extra):
+                raw = RAW.replace(b'dkim=pass header.d=example.net;', signatures)
+                self.assertEqual(self.check(raw), 'eligible')
+                self.assertNotEqual(self.check(raw.replace(b'@example.net', b'@evil.net')), 'eligible')
+                self.assertNotEqual(self.check(raw.replace(b'dmarc=pass', b'dmarc=fail')), 'eligible')
+                self.assertNotEqual(self.check(raw.replace(b'spf=pass', b'spf=fail')), 'eligible')
+        raw = RAW.replace(b'dkim=pass header.d=example.net;',
+                          b'dkim=pass header.d=relay.net; dkim=fail header.i=@example.net;')
+        self.assertNotEqual(self.check(raw), 'eligible')
+
     def test_relay_return_path(self):
         envelope = 'bounce.test=key@em123.example.net'
         raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net').replace(

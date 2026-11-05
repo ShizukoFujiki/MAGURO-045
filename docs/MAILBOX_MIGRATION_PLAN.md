@@ -66,6 +66,15 @@ missing originals, stale receipts, corruption, local replies and held mail.
 
 ## Disposable rehearsal
 
+The [synthetic rehearsal](MAILBOX_MIGRATION_REHEARSAL.md) now exercises inventory
+exclusions, original-MIME replay to disposable accounts, retry/reconciliation,
+and stopped-service paired restore with mismatch refusal. It consumes a saved
+candidate from the offline manifest builder, recomputing and verifying its
+evidence before replay and checking the loaded originals against the exact
+generated fixture. It accepts no real
+backup inputs. Historical dates, local-message exports, production restore and
+the live ingress handoff below remain outstanding.
+
 After inventory implementation and review:
 
 1. Use synthetic fixtures and disposable accounts first. Keep account aliases
@@ -122,7 +131,23 @@ are accepted. Never claim zero loss or duplicate-free rollback without evidence.
 
 ## Next review gate
 
+Review the [historical date/INBOX placement pilot](HISTORICAL_MAIL_PLACEMENT.md)
+before binding placement into a real migration manifest. It proposes gateway
+receipt time rather than the visible Date header and refuses missing time
+evidence. LMTP still does not preserve historical INTERNALDATE; the opt-in
+APPEND pilot is isolated, not an approved live migration path.
+
 Review the offline inventory and its unresolved classes first. In parallel planning, define
 consistent enumeration, a whole-request deadline, credential lifecycle, quotas, stable
 cross-client identity, ingress acknowledgment and restore behavior. None of
 these requirements is satisfied merely by merging the read-only API pilot.
+
+
+## Local composition export building block
+
+The [reviewed local exporter](LOCAL_MESSAGE_EXPORT.md) now constructs a versioned,
+deterministic MIME representation from explicitly reviewed legacy compositions
+and replies. It preserves body/attachment bytes and unresolved reply IDs without
+claiming original SMTP provenance or authorizing delivery. Snapshot-bound local
+candidate selection, account/folder copies and disposable replay integration are
+still required before this can migrate real mail.

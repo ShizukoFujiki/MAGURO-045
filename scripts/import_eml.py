@@ -24,6 +24,8 @@ LIMIT = 16 * 1024 * 1024
 # Stable operator-facing categories. These describe importer limitations, not
 # necessarily malformed Internet email or a permanent SMTP rejection.
 IMPORT_HOLDS = {
+    'canonical-message-too-large': 'Original exceeds the proposed 25 MiB canonical mailbox limit.',
+    'canonical-source-format-review': 'Original needs review for SMTP line endings or a reserved local delivery header.',
     'message-too-large': 'Original message exceeds the current 16 MiB import limit.',
     'recipient-not-configured': 'Recipient is not configured for this importer.',
     'invalid-message-sender': 'Importer could not obtain a supported From address.',

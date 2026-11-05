@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from ack_inbound import acknowledge, private_bytes
+from mailbox_ingress_owner import legacy_writer
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, prepare_spool, read_receipt, exclusive_write
 from import_eml import import_message, parse_eml
 from poll_inbound import ROOT, load_config, screen, timestamp
@@ -45,8 +46,9 @@ def review(client, spool, key, config, token, *, do_import=False, url='http://12
         receipt = read_receipt(client, key)
         if receipt is None and path.with_suffix('.ack.json').exists():
             receipt = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
-        mid = receipt['message_id'] if receipt else import_message(path, parsed['to'], url, token)
-        acknowledge(client, path, mid, url, token)
+        with legacy_writer(config.get('ingress_ownership'), parsed['to']):
+            mid = receipt['message_id'] if receipt else import_message(path, parsed['to'], url, token)
+            acknowledge(client, path, mid, url, token)
         return {'state': 'imported-and-verified', 'message_id': mid, 'to': parsed['to'],
                 'subject': parsed['subject']}
     finally:

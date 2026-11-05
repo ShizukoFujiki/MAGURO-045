@@ -2,6 +2,8 @@
 """Exercise installed Dovecot 2.4 packages locally; no live mail or system changes."""
 import argparse
 import base64
+from contextlib import contextmanager
+import fcntl
 import grp
 import hashlib
 import imaplib
@@ -9,6 +11,7 @@ import os
 from pathlib import Path
 import pwd
 import secrets
+import shutil
 import signal
 import smtplib
 import socket
@@ -18,7 +21,8 @@ import tempfile
 import time
 from email.message import EmailMessage
 from email import policy
-from mailbox_delivery import deliver
+from mailbox_delivery import deliver, private_file
+from mailbox_ingress_owner import locked, read as read_ownership, restore_paused
 from mailbox_reconcile import reconcile
 from mailbox_api_pilot import exercise as exercise_mailbox_api
 
@@ -55,7 +59,19 @@ def main():
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--extracted-root', type=Path, help='Use extracted packages instead of installed system packages')
+    parser.add_argument('--migration-rehearsal', action='store_true',
+                        help='Also exercise synthetic inventory/replay and paired stopped-service restore')
+    parser.add_argument('--history-pilot', action='store_true')
+    parser.add_argument('--historical-replay', action='store_true', help='Verify historical APPEND and paired restore within synthetic manifest rehearsal')
+    parser.add_argument('--local-export-rehearsal', action='store_true')
+    parser.add_argument('--canonical-ingress-pilot', action='store_true')
     args = parser.parse_args()
+    if args.canonical_ingress_pilot and (args.local_export_rehearsal or args.migration_rehearsal or args.history_pilot):
+        parser.error('Run canonical ingress pilot separately')
+    if args.local_export_rehearsal and (args.migration_rehearsal or args.history_pilot):
+        parser.error('Run the local-export rehearsal separately')
+    if args.historical_replay and not args.migration_rehearsal:
+        parser.error('--historical-replay requires --migration-rehearsal')
     if args.extracted_root:
         ROOT = args.extracted_root.resolve()
     account = pwd.getpwuid(os.getuid()).pw_name
@@ -158,7 +174,23 @@ service auth {{
         subprocess.run([str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-n'],env=env,check=True,stdout=subprocess.DEVNULL)
         proc = subprocess.Popen(['bwrap','--ro-bind','/','/','--setenv','LD_LIBRARY_PATH',env['LD_LIBRARY_PATH'],'--tmpfs','/tmp','--dev','/dev','--proc','/proc','--tmpfs','/usr/lib','--ro-bind','/usr/lib/x86_64-linux-gnu','/usr/lib/x86_64-linux-gnu','--ro-bind',str(ROOT/'usr/lib/dovecot'),'/usr/lib/dovecot','--tmpfs','/usr/lib/dovecot/modules/settings','--bind',str(base),str(base),str(ROOT/'usr/bin/doveconf'),'-c',str(config),'-F','--',str(ROOT/'usr/sbin/dovecot'),'-F','-c',str(config)],env=env,
                                 stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-        try:
+        def stop():
+            pidfile = base / 'run/master.pid'
+            if pidfile.exists():
+                try:
+                    os.kill(int(pidfile.read_text().strip()), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            elif proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise RuntimeError('Pilot did not stop cleanly; checkpoint refused')
+
+        def ready():
             for _ in range(100):
                 if proc.poll() is not None:
                     raise RuntimeError(proc.stderr.read().decode() + ((base/'dovecot.log').read_text() if (base/'dovecot.log').exists() else ''))
@@ -169,6 +201,91 @@ service auth {{
                     time.sleep(.1)
             else:
                 raise RuntimeError('Pilot failed to open its IMAP listener')
+
+        def restart():
+            nonlocal proc
+            proc = subprocess.Popen(proc.args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            ready()
+
+        def checkpoint(journal):
+            # All paths are created by this disposable harness, never supplied
+            # by a production configuration or a command-line backup argument.
+            assert journal == base / 'migration-journal'
+            saved = base / 'migration-checkpoint'
+            saved.mkdir(mode=0o700)
+            stop()
+            try:
+                shutil.copytree(base / 'mail', saved / 'mail')
+                shutil.copytree(journal, saved / 'journal')
+            finally:
+                restart()
+
+            def restore():
+                stop()
+                try:
+                    shutil.rmtree(base / 'mail')
+                    shutil.copytree(saved / 'mail', base / 'mail')
+                    shutil.rmtree(journal)
+                    shutil.copytree(saved / 'journal', journal)
+                finally:
+                    restart()
+            return restore
+
+        @contextmanager
+        def spool_gate(spool):
+            fd = private_file(spool / '.poll.lock')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield
+            finally:
+                os.close(fd)
+
+        ingress_checkpoints = 0
+
+        def ingress_checkpoint(journal, ownership, spool):
+            nonlocal ingress_checkpoints
+            ingress_checkpoints += 1
+            # Fixed generated fixture paths only; never a real restore CLI.
+            assert journal == base / 'canonical-ingress-journal'
+            assert ownership == base / 'ingress-owner' and spool == base / 'ingress-spool'
+            saved = base / ('ingress-checkpoint-' + str(ingress_checkpoints))
+            saved.mkdir(mode=0o700)
+            with spool_gate(spool), locked(ownership) as fd:
+                snapshot = read_ownership(fd)
+                assert all(s['owner'] == 'paused' for s in snapshot['accounts'].values())
+                stop()
+                try:
+                    shutil.copytree(base / 'mail', saved / 'mail')
+                    shutil.copytree(journal, saved / 'journal')
+                    shutil.copytree(spool, saved / 'spool', ignore=shutil.ignore_patterns('.poll.lock'))
+                finally:
+                    restart()
+
+            def restore():
+                with spool_gate(spool):
+                    with locked(ownership) as fd:
+                        current = read_ownership(fd)
+                    def restore_data():
+                        stop()
+                        try:
+                            shutil.rmtree(base / 'mail')
+                            shutil.copytree(saved / 'mail', base / 'mail')
+                            shutil.rmtree(journal)
+                            shutil.copytree(saved / 'journal', journal)
+                            for path in spool.iterdir():
+                                if path.name != '.poll.lock':
+                                    assert path.is_file() and not path.is_symlink()
+                                    path.unlink()
+                            for path in (saved / 'spool').iterdir():
+                                assert path.is_file() and not path.is_symlink()
+                                shutil.copy2(path, spool / path.name)
+                        finally:
+                            restart()
+                    return restore_paused(ownership, snapshot, current['generation'], restore_data)
+            return restore
+
+        try:
+            ready()
             auth_socket = base / 'run/submission-auth'
             assert authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', password)
             assert authenticate_submission(auth_socket, 'other@hymecymeyseh.fun', other_password)
@@ -277,23 +394,46 @@ service auth {{
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
                 {'pilot@hymecymeyseh.fun': password,
                  'other@hymecymeyseh.fun': other_password}, raw)
+            from mailbox_inspection_pilot import exercise as inspection_exercise
+            inspection_exercise(base, connect=LocalTLS, port=imap_port, original=raw,
+                                password=password, other_password=other_password)
+            if args.migration_rehearsal or args.history_pilot or args.local_export_rehearsal or args.canonical_ingress_pilot:
+                from mailbox_migration_rehearsal import exercise
+
+                def migration_imap(address):
+                    credentials = {'pilot@hymecymeyseh.fun': password,
+                                   'other@hymecymeyseh.fun': other_password}
+                    if address not in credentials:
+                        raise ValueError('Only disposable pilot accounts are allowed')
+                    client = LocalTLS('postoffice.hymecymeyseh.fun', imap_port,
+                                      ssl_context=context, timeout=10)
+                    try:
+                        client.login(address, credentials[address])
+                    except Exception:
+                        client.shutdown()
+                        raise
+                    return client
+
+                if args.canonical_ingress_pilot:
+                    from mailbox_ingress_pilot import exercise as ingress_exercise
+                    ingress_exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
+                                     imap=migration_imap, password=password, imap_port=imap_port,
+                                     lmtp_port=lmtp_port, checkpoint=ingress_checkpoint)
+                if args.local_export_rehearsal:
+                    from mailbox_local_rehearsal import exercise as local_exercise
+                    local_exercise(base, imap=migration_imap, checkpoint=checkpoint)
+                if args.history_pilot:
+                    from mailbox_history_pilot import exercise as history_exercise
+                    history_exercise(base, imap=migration_imap)
+                if args.migration_rehearsal:
+                    exercise(base, lmtp=lambda: smtplib.LMTP('127.0.0.1', lmtp_port, timeout=10),
+                             imap=migration_imap, checkpoint=checkpoint, historical=args.historical_replay)
         except Exception:
             if (base/'dovecot.log').exists():
                 print((base/'dovecot.log').read_text())
             raise
         finally:
-            pidfile=base/'run/master.pid'
-            if pidfile.exists():
-                try:
-                    os.kill(int(pidfile.read_text().strip()),signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-            else:
-                proc.terminate()
-            try:
-                proc.communicate(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill(); proc.communicate()
+            stop()
 
 if __name__=='__main__':
     main()

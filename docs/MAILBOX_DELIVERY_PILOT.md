@@ -70,6 +70,11 @@ checks pass. All artifacts are removed with the private temporary directory.
 
 ## Remaining integration
 
+The opt-in [historical placement pilot](HISTORICAL_MAIL_PLACEMENT.md) now adds
+journaled IMAP APPEND with explicit gateway receipt dates and read-only MIME/date
+verification. LMTP remains the default. This is not wired into a real manifest
+runner or live ingress, and requires separate placement-policy review.
+
 The journal is delivery bookkeeping and retained input, not another user-visible
 mailbox. No second live mailbox view is activated. The isolated reconciliation
 extension confirms existing marked deliveries without resending. Next work is

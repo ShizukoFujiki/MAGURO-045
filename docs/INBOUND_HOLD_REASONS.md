@@ -23,6 +23,8 @@ remote-original comparison and acknowledgment rules remain in place.
 | attachment-name-too-long | Encoded filename exceeds metadata capacity |
 | recipient-not-configured | Recipient is outside the configured importer account set |
 | invalid-message-sender | Importer cannot extract a supported From address |
+| canonical-message-too-large | Proposed canonical original exceeds 25 MiB; only used by explicit canonical screening |
+| canonical-source-format-review | Proposed canonical source has incompatible SMTP line endings or a reserved local delivery header |
 
 Screenshot-only mail and multiple-attachment mail can be valid Internet email.
 These limits must not be described as proof that a sender sent malformed mail.
