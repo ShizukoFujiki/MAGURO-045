@@ -4,7 +4,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "types": "wrangler types",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node test/recipients.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

@@ -9,11 +9,24 @@ from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from fetch_inbound import CloudflareKV, NoRedirect, read_receipt, receipt_key
+from import_eml import parse_eml
 
 KEY = 'pending/01234567-89ab-cdef-0123-456789abcdef.eml'
 
 
 class KVTests(unittest.TestCase):
+    def test_new_internet_recipients_import_and_recover_receipts(self):
+        for user in ('mediaspacedev', 'devops', 'seodev', 'winscpuser'):
+            recipient = user + '@hymecymeyseh.fun'
+            with self.subTest(recipient=recipient):
+                raw = ('From: sender@example.test\r\nTo: ' + recipient +
+                       '\r\nSubject: Account test\r\n\r\nInternet email test\r\n').encode()
+                self.assertEqual(parse_eml(raw, recipient)['to'], recipient)
+                receipt = {'version': 1, 'state': 'imported', 'key': KEY,
+                           'source_key': 'a'*64, 'message_id': 'b'*32, 'recipient': recipient}
+                with patch.object(self.client, 'get_value', return_value=json.dumps(receipt).encode()):
+                    self.assertEqual(read_receipt(self.client, KEY), receipt)
+
     def setUp(self):
         self.client = CloudflareKV('test-token', 'test-account', 'test-namespace')
 

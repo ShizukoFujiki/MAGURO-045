@@ -1,5 +1,7 @@
 """Link extraction and local browser routing; no real browser or network."""
 import contextlib
+from email import policy
+from email.parser import BytesParser
 import io
 from pathlib import Path
 import sys
@@ -11,6 +13,18 @@ from mailbridge import Client, message_links, terminal_link
 
 
 class Links(unittest.TestCase):
+    def test_internet_subjects_round_trip_without_nested_encoding(self):
+        client = Client({'address': 'maildev@hymecymeyseh.fun', 'url': 'http://127.0.0.1:8787'}, '')
+        for subject in ('Internet activation test', 'Long subject ' * 12, 'Unicode café 日本語 ' * 8):
+            with self.subTest(subject=subject), patch.object(client, 'request', return_value=b'{}') as send, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                client.deliver('a'*32, 'outside@example.test', subject)
+                wire = send.call_args.args[3]['X-Mailbridge-Subject']
+                raw = ('Subject: ' + wire + '\r\n\r\nBody\r\n').encode('ascii')
+                message = BytesParser(policy=policy.default).parsebytes(raw)
+                self.assertEqual(str(message['Subject']), subject)
+                self.assertFalse(message['Subject'].defects)
+
     def test_read_before_open_and_messages_without_links(self):
         client = Client({'address': 'maildev@hymecymeyseh.fun', 'url': 'http://127.0.0.1:8787'}, '')
         with self.assertRaisesRegex(ValueError, 'Read a message first'):

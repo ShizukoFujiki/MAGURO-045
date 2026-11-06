@@ -42,6 +42,24 @@
   Python compilation and git diff --check passed. No real backup scan or live
   migration was performed. See docs/MAILBOX_MIGRATION_MANIFEST.md.
 
+### Four additional Internet mailboxes: 2026-10-25
+
+- Added mediaspacedev, devops, seodev and winscpuser to Worker routing/recipient
+  configuration and importer support. Acknowledgment recovery now uses the same
+  importer recipient set, avoiding mismatched receipt validation.
+- Existing authentication/spam checks, historical cutoff, polling cadence and
+  six active routes are retained. Codex remains inactive for new Internet mail.
+- Full `make test`, Worker typecheck, synthetic Worker recipient tests and
+  Wrangler deployment dry run passed. Deployed version c75f072b added four routes;
+  all ten rules were verified enabled. Live importer/receipt support is installed.
+- Corrected an existing duplicated subject-encoding wrapper in the source client.
+  Fresh outbound tests from all four senders passed real SMTP2GO/Cloudflare
+  authentication and acknowledged import. Full tests passed after the fix.
+- The user's external activation email reached all four new inboxes, passed
+  screening and was imported/acknowledged with exact recipient checks; zero errors.
+  The specific administrator-owned installed-client correction remains pending.
+  See docs/FOUR_MAILBOX_ACTIVATION.md for evidence, commands and rollback.
+
 ### Offline mailbox migration inventory: 2026-10-23
 
 - Added a bounded read-only backup inventory matching original archives and
