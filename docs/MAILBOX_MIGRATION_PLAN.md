@@ -22,8 +22,8 @@ authorizes releasing them.
 The delivery journal binds a stable source ID and exact recipient to sender,
 original bytes, digest and attempt state. Its generated delivery marker permits
 read-only IMAP recovery without resending. The pilot API lists only such marked
-records and currently rejects listings above twenty records or its byte budget.
-Pagination and general existing-mail discovery are prerequisites for a real
+records and pages them within record-count and byte budgets. General existing-mail
+discovery and a reviewed consistent enumeration strategy are prerequisites for a real
 mailbox cutover, not post-cutover conveniences.
 
 ## First implementation: offline inventory, no delivery
@@ -35,6 +35,12 @@ store and archive spool. It must open no SMTP, LMTP, IMAP or Cloudflare connecti
 and must not update acknowledgments, screening caches or delivery journals.
 Its private output should identify records by legacy ID and digest; avoid
 subjects, bodies, passwords and attachment contents in logs or public reports.
+
+The [offline candidate manifest](MAILBOX_MIGRATION_MANIFEST.md) adds explicit
+account mapping, snapshot binding, stable per-recipient identities and exclusion
+accounting. It verifies saved candidates against private backups but never
+authorizes or performs delivery. A consistent real backup review and the live
+handoff below remain required.
 
 Classify every record, with separate counts and explicit reasons:
 
@@ -59,6 +65,15 @@ the proposed delivery manifest. Inventory fixtures must cover duplicates,
 missing originals, stale receipts, corruption, local replies and held mail.
 
 ## Disposable rehearsal
+
+The [synthetic rehearsal](MAILBOX_MIGRATION_REHEARSAL.md) now exercises inventory
+exclusions, original-MIME replay to disposable accounts, retry/reconciliation,
+and stopped-service paired restore with mismatch refusal. It consumes a saved
+candidate from the offline manifest builder, recomputing and verifying its
+evidence before replay and checking the loaded originals against the exact
+generated fixture. It accepts no real
+backup inputs. Historical dates, local-message exports, production restore and
+the live ingress handoff below remain outstanding.
 
 After inventory implementation and review:
 
@@ -116,7 +131,23 @@ are accepted. Never claim zero loss or duplicate-free rollback without evidence.
 
 ## Next review gate
 
+Review the [historical date/INBOX placement pilot](HISTORICAL_MAIL_PLACEMENT.md)
+before binding placement into a real migration manifest. It proposes gateway
+receipt time rather than the visible Date header and refuses missing time
+evidence. LMTP still does not preserve historical INTERNALDATE; the opt-in
+APPEND pilot is isolated, not an approved live migration path.
+
 Review the offline inventory and its unresolved classes first. In parallel planning, define
-pagination, a whole-request deadline, credential lifecycle, quotas, stable
+consistent enumeration, a whole-request deadline, credential lifecycle, quotas, stable
 cross-client identity, ingress acknowledgment and restore behavior. None of
 these requirements is satisfied merely by merging the read-only API pilot.
+
+
+## Local composition export building block
+
+The [reviewed local exporter](LOCAL_MESSAGE_EXPORT.md) now constructs a versioned,
+deterministic MIME representation from explicitly reviewed legacy compositions
+and replies. It preserves body/attachment bytes and unresolved reply IDs without
+claiming original SMTP provenance or authorizing delivery. Snapshot-bound local
+candidate selection, account/folder copies and disposable replay integration are
+still required before this can migrate real mail.

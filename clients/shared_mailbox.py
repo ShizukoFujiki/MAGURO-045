@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Read-only terminal access to the isolated account-scoped mailbox API."""
+import argparse
+from email import policy
+from email.parser import BytesParser
+from email.errors import MessageError
+import getpass
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import unicodedata
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+ID = re.compile(r'[0-9a-f]{32}\Z')
+TOKEN = re.compile(r'[A-Za-z0-9_-]{32,256}\Z')
+MAX_RAW = 25 * 1024 * 1024 + 65536
+MAX_LIST = 1024 * 1024
+MAX_PAGES = 100
+
+
+def safe(value):
+    return ''.join(c if c in '\n\t' or not unicodedata.category(c).startswith('C') else '\ufffd'
+                   for c in str(value))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class InertHTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.hidden = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style', 'head', 'template'):
+            self.hidden += 1
+        if not self.hidden and tag in ('br', 'p', 'div', 'li', 'tr'):
+            self.parts.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style', 'head', 'template'):
+            self.hidden = max(0, self.hidden - 1)
+        if not self.hidden and tag in ('p', 'div', 'li', 'tr'):
+            self.parts.append('\n')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+class Client:
+    def __init__(self, url, token):
+        match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{1,5})', url)
+        if not match or not 1024 <= int(match.group(1)) <= 65535:
+            raise ValueError('Use an explicit loopback HTTP URL on port 1024–65535')
+        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise ValueError('Provide an account-specific mailbox credential')
+        self.url, self.token = url, token
+        self.http = build_opener(ProxyHandler({}), NoRedirect())
+
+    def get(self, path, raw=False):
+        request = Request(self.url + path, headers={'Authorization': 'Bearer ' + self.token})
+        try:
+            with self.http.open(request, timeout=20) as response:
+                expected = 'message/rfc822' if raw else 'application/json'
+                if response.headers.get_content_type() != expected:
+                    raise ValueError('Unexpected mailbox response format')
+                limit = MAX_RAW if raw else MAX_LIST
+                body = response.read(limit + 1)
+        except HTTPError as exc:
+            code = exc.code
+            exc.close()
+            raise RuntimeError('Mailbox request failed (HTTP ' + str(code) + ')') from None
+        except (URLError, TimeoutError, OSError):
+            raise RuntimeError('Cannot reach the private mailbox API') from None
+        if len(body) > limit:
+            raise ValueError('Mailbox response exceeds client size limit')
+        return body if raw else json.loads(body)
+
+    def inbox(self):
+        path, account, messages, cursors, ids = '/v1/mailbox/messages', None, [], set(), set()
+        for _ in range(MAX_PAGES):
+            page = self.get(path)
+            if (not isinstance(page, dict) or not isinstance(page.get('account'), str)
+                    or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9._\-]+', page['account'])
+                    or not isinstance(page.get('messages'), list) or len(page['messages']) > 20):
+                raise ValueError('Invalid mailbox listing')
+            if account is not None and account != page['account']:
+                raise ValueError('Mailbox identity changed between pages')
+            account = page['account']
+            for item in page['messages']:
+                if (not isinstance(item, dict) or not isinstance(item.get('id'), str)
+                        or not ID.fullmatch(item['id']) or item['id'] in ids
+                        or any(not isinstance(item.get(k), str) for k in ('subject', 'from', 'to'))):
+                    raise ValueError('Invalid or repeated mailbox message')
+                ids.add(item['id'])
+                messages.append(item)
+            # The pre-pagination pilot has no next_cursor field.
+            cursor = page.get('next_cursor')
+            if cursor is None:
+                return account, messages
+            if (not isinstance(cursor, str) or not ID.fullmatch(cursor) or cursor in cursors
+                    or (cursors and cursor <= max(cursors))):
+                raise ValueError('Invalid or repeated continuation cursor')
+            cursors.add(cursor)
+            path = '/v1/mailbox/messages?after=' + cursor
+        raise ValueError('Listing exceeds client page limit; no complete inbox was displayed')
+
+    def raw(self, delivery_id):
+        if not ID.fullmatch(delivery_id):
+            raise ValueError('Use the full lowercase 32-hex delivery ID')
+        return self.get('/v1/mailbox/messages/' + delivery_id + '/raw', raw=True)
+
+
+def display(raw):
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    for key in ('From', 'To', 'Subject', 'Date'):
+        print(safe(key + ': ' + str(message.get(key, ''))[:4096]))
+    print()
+    part = message.get_body(preferencelist=('plain', 'html'))
+    body = ''
+    if part is not None:
+        body = str(part.get_content())
+        if part.get_content_type() == 'text/html':
+            parser = InertHTML()
+            parser.feed(body)
+            parser.close()
+            body = ''.join(parser.parts)
+    print(safe(body[:65536]))
+    if len(body) > 65536:
+        print('[Display shortened; download preserves the complete original.]')
+    attachments = list(message.iter_attachments())
+    if attachments:
+        print('Attachments (retained in original MIME):')
+        for part in attachments:
+            print('  ' + safe((part.get_filename() or 'unnamed attachment')[:1024]))
+
+
+def save_original(path, raw):
+    path = Path(path)
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(parent)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('Save originals in an owner-only directory')
+        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        with os.fdopen(fd, 'wb') as output:
+            output.write(raw)
+            output.flush()
+            os.fsync(output.fileno())
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def credential(path):
+    if path is None:
+        return os.environ.get('MAILBRIDGE_MAILBOX_TOKEN') or getpass.getpass('Mailbox credential: ')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('Credential file must be a private owned regular file')
+        raw = source.read(258)
+        if len(raw) > 257:
+            raise ValueError('Credential file exceeds limit')
+        return raw.decode('ascii').strip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--url', required=True, help='Loopback pilot endpoint, optionally reached via SSH tunnel')
+    parser.add_argument('--token-file', type=Path, help='Private account credential file; never a legacy shared token')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('inbox')
+    commands.add_parser('read').add_argument('id')
+    download = commands.add_parser('download')
+    download.add_argument('id')
+    download.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        client = Client(args.url, credential(args.token_file))
+        if args.command == 'inbox':
+            account, messages = client.inbox()
+            print('Mailbox: ' + safe(account))
+            for item in messages:
+                print(item['id'] + '  ' + safe(item['from'][:512]).replace('\n', ' ') + '  ' +
+                      safe(item['subject'][:512]).replace('\n', ' '))
+            print(str(len(messages)) + ' messages visible in this listing.')
+        elif args.command == 'read':
+            display(client.raw(args.id))
+        else:
+            save_original(args.output, client.raw(args.id))
+            print('Original MIME saved in the requested private file.')
+        return 0
+    except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, LookupError,
+            TypeError, MessageError, RecursionError):
+        # Never echo response bodies, credentials or attacker-controlled errors.
+        print('Mailbox command failed; check the endpoint, account credential, message ID and private output path.', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

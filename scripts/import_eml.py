@@ -20,6 +20,28 @@ import urllib.parse
 import urllib.request
 
 LIMIT = 16 * 1024 * 1024
+
+# Stable operator-facing categories. These describe importer limitations, not
+# necessarily malformed Internet email or a permanent SMTP rejection.
+IMPORT_HOLDS = {
+    'canonical-message-too-large': 'Original exceeds the proposed 25 MiB canonical mailbox limit.',
+    'canonical-source-format-review': 'Original needs review for SMTP line endings or a reserved local delivery header.',
+    'message-too-large': 'Original message exceeds the current 16 MiB import limit.',
+    'recipient-not-configured': 'Recipient is not configured for this importer.',
+    'invalid-message-sender': 'Importer could not obtain a supported From address.',
+    'multiple-attachments-not-supported': 'Current importer supports only one attachment per message.',
+    'no-readable-message-body': 'Current importer requires readable text or convertible HTML in the message body.',
+    'decoded-body-too-large': 'Decoded body exceeds the current 16 MiB import limit.',
+    'attachment-name-too-long': 'Attachment filename exceeds the current metadata limit.',
+    'decoded-attachment-too-large': 'Decoded attachment exceeds the current 16 MiB import limit.',
+}
+
+
+class ImportRejected(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(IMPORT_HOLDS[code])
+
 ADDRESS = re.compile(r'[a-z0-9._+\-]+@[a-z0-9._\-]+\Z')
 ALLOWED_RECIPIENTS = {
     'maildev@hymecymeyseh.fun',
@@ -88,15 +110,15 @@ class HTMLText(HTMLParser):
 
 def parse_eml(raw, recipient):
     if len(raw) > LIMIT:
-        raise ValueError('Raw message exceeds Mailbridge 16 MiB limit')
+        raise ImportRejected('message-too-large')
     recipient = recipient.lower()
     if recipient not in ALLOWED_RECIPIENTS:
-        raise ValueError('Recipient is not one of the configured Mailbridge inboxes')
+        raise ImportRejected('recipient-not-configured')
     message = BytesParser(policy=policy.default).parsebytes(raw)
     sender = (message['From'].addresses[0].addr_spec.lower()
               if message['From'] and message['From'].addresses else '')
     if not ADDRESS.fullmatch(sender):
-        raise ValueError('Message needs one valid From address')
+        raise ImportRejected('invalid-message-sender')
     subject = decode(str(message['Subject']) if message['Subject'] else '')
     if len(subject.encode('utf-8')) > 330:
         subject = subject.encode('utf-8')[:330].decode('utf-8', errors='ignore')
@@ -119,7 +141,7 @@ def parse_eml(raw, recipient):
                 value = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
             (plain if content_type == 'text/plain' else html).append(str(value))
     if len(attachments) > 1:
-        raise ValueError('Mailbridge currently supports one attachment; message left unimported')
+        raise ImportRejected('multiple-attachments-not-supported')
     body = '\n'.join(plain).encode('utf-8')
     if not body.strip() and html:
         reader = HTMLText()
@@ -127,14 +149,14 @@ def parse_eml(raw, recipient):
         reader.close()
         body = reader.text().encode('utf-8')
     if not body.strip():
-        raise ValueError('Message has no readable text body; left unimported')
+        raise ImportRejected('no-readable-message-body')
     if len(body) > LIMIT:
-        raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')
+        raise ImportRejected('decoded-body-too-large')
     filename, attachment = attachments[0] if attachments else ('', None)
     if len(encoded(filename)) >= 768:
-        raise ValueError('Attachment filename is too long for Mailbridge metadata')
+        raise ImportRejected('attachment-name-too-long')
     if attachment is not None and len(attachment) > LIMIT:
-        raise ValueError('Decoded attachment exceeds Mailbridge 16 MiB limit')
+        raise ImportRejected('decoded-attachment-too-large')
     return {
         'from': sender,
         'to': recipient,

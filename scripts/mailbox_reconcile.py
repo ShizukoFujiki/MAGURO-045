@@ -4,6 +4,7 @@ from email.parser import BytesParser
 import fcntl
 import hashlib
 import imaplib
+import json
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import stat
 
 from mailbox_delivery import (DELIVERY_HEADER, MAX_RAW, ReconciliationRequired,
                               private_file, sync_directory, wire_message)
+from mailbox_placement import internaldate_epoch, placement_json
 
 MAX_FOLDERS = 100
 MAX_CANDIDATES = 20
@@ -31,7 +33,7 @@ def checked(status, data):
     return data
 
 
-def locate(client, delivery_id, raw, *, include_message=False):
+def locate(client, delivery_id, raw, *, include_message=False, internaldate=None):
     """Search selectable folders using read-only commands and exact MIME checks."""
     rows = checked(*client.list())
     if not isinstance(rows, list) or not rows or len(rows) > MAX_FOLDERS:
@@ -64,7 +66,8 @@ def locate(client, delivery_id, raw, *, include_message=False):
             # Limit the requested body even when a forged marker matches a
             # large message. Oversized/truncated evidence cannot be confirmed.
             bound = len(raw) + 65537
-            data = checked(*client.uid('FETCH', uid, f'(UID BODY.PEEK[]<0.{bound}>)'))
+            date_field = 'INTERNALDATE ' if internaldate is not None else ''
+            data = checked(*client.uid('FETCH', uid, f'(UID {date_field}BODY.PEEK[]<0.{bound}>)'))
             parts = [entry for entry in data if isinstance(entry, tuple) and len(entry) == 2]
             if len(parts) != 1 or not all(isinstance(part, bytes) for part in parts[0]):
                 raise ReconciliationRequired('Incomplete mailbox message evidence')
@@ -78,6 +81,14 @@ def locate(client, delivery_id, raw, *, include_message=False):
                 raise ReconciliationRequired('Delivery marker or original MIME does not match')
             evidence = {'mailbox': folder.decode('ascii'),
                         'uidvalidity': int(validity[0]), 'uid': int(uid)}
+            if internaldate is not None:
+                try:
+                    actual = internaldate_epoch(description)
+                except (ValueError, OverflowError):
+                    raise ReconciliationRequired('Missing/invalid historical date evidence') from None
+                if actual != internaldate:
+                    raise ReconciliationRequired('Historical date does not match; no resend permitted')
+                evidence['internaldate'] = actual
             if include_message:
                 evidence['raw'] = message
             matches.append(evidence)
@@ -118,6 +129,18 @@ def reconcile(directory, source_id, recipient, *, account, connect):
             if not row or row[2] != 'attempted' or not row[3]:
                 raise ReconciliationRequired('A marked attempted delivery is required')
             digest, raw, _, delivery_id = row
+            placement = None
+            if {'delivery_method', 'placement'} <= columns:
+                method, saved = db.execute('SELECT delivery_method,placement FROM deliveries '
+                                           'WHERE source_id=? AND recipient=?', (source_id, recipient)).fetchone()
+                if method == 'imap-append':
+                    placement = json.loads(saved)
+                    if placement_json(placement) != saved:
+                        raise ValueError('Invalid historical placement evidence')
+                elif method != 'lmtp' or saved is not None:
+                    raise ValueError('Invalid delivery method evidence')
+            elif {'delivery_method', 'placement'} & columns:
+                raise ValueError('Incomplete delivery method evidence')
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError('Journal original does not match its saved digest')
             wire_message(raw, delivery_id)  # Validate saved token before IMAP query.
@@ -125,7 +148,8 @@ def reconcile(directory, source_id, recipient, *, account, connect):
             sync_directory(directory)
             client = connect()
             try:
-                evidence = locate(client, delivery_id, raw)
+                evidence = locate(client, delivery_id, raw,
+                                  internaldate=None if placement is None else placement['internaldate'])
             finally:
                 try:
                     client.logout()
@@ -145,8 +169,11 @@ def reconcile(directory, source_id, recipient, *, account, connect):
             db.execute("UPDATE deliveries SET state='delivered' WHERE source_id=? AND recipient=?",
                        (source_id, recipient))
             db.commit()
-            return {'source_id': source_id, 'recipient': recipient, 'sha256': digest,
-                    'state': 'delivered', 'evidence': evidence}
+            result = {'source_id': source_id, 'recipient': recipient, 'sha256': digest,
+                      'state': 'delivered', 'evidence': evidence}
+            if placement is not None:
+                result['placement'] = placement
+            return result
         finally:
             db.close()
     finally:

@@ -6,11 +6,13 @@ from email import policy
 from email.parser import BytesParser
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
 from ack_inbound import private_bytes
-from fetch_inbound import DEFAULT_SPOOL, KEY, MAX_RAW
+from fetch_inbound import DEFAULT_SPOOL, KEY, MAX_RAW, decode_receipt
+from import_eml import IMPORT_HOLDS
 
 
 def inspect_message(path):
@@ -25,20 +27,55 @@ def inspect_message(path):
            'to': envelope.get('envelopeTo', str(message.get('To', ''))),
            'subject': str(message.get('Subject', '')), 'status': 'waiting',
            'reason': 'not-screened', 'message_id': None}
-    for suffix, status in [('.ack.json', 'imported'), ('.manual-import.json', 'manual-import'),
+    if path.with_suffix('.ack.json').exists() and path.with_suffix('.canonical-ack.json').exists():
+        row.update(status='review', reason='multiple-backend-receipts')
+        return row
+    for suffix, status in [('.ack.json', 'imported'), ('.canonical-ack.json', 'canonical-receipt-recorded'),
+                           ('.manual-import.json', 'manual-import'),
+                           ('.canonical-screen.json', 'held'),
                            ('.screen.json', 'held')]:
         sidecar = path.with_suffix(suffix)
         if not sidecar.exists():
             continue
-        record = json.loads(private_bytes(sidecar, 65536))
+        value = private_bytes(sidecar, 65536)
+        if status == 'canonical-receipt-recorded':
+            try:
+                record = decode_receipt(value, 'pending/' + path.name, backend='canonical', accounts={row['to']})
+            except ValueError:
+                row.update(status='review', reason='canonical-receipt-invalid-or-mismatched')
+                return row
+        else:
+            record = json.loads(value)
         if record.get('source_key') != digest:
             row.update(status='review', reason='status-source-mismatch')
+        elif status == 'canonical-receipt-recorded':
+            row.update(status=status, reason='recorded-canonical-delivery', backend='dovecot',
+                       delivery_id=record['delivery_id'])
         elif status == 'held':
             reason = record.get('reason', 'unknown')
             row.update(status='waiting' if reason == 'eligible' else 'held', reason=reason)
+            if suffix == '.canonical-screen.json':
+                row['screening_backend'] = 'dovecot'
         else:
             row.update(status=status, reason='recorded-import', message_id=record.get('message_id'))
         break
+    if row['status'] == 'held' and row['reason'] in IMPORT_HOLDS:
+        row['reason_detail'] = IMPORT_HOLDS[row['reason']]
+        row['hold_category'] = ('importer-validation' if row['reason'] in (
+            'recipient-not-configured', 'invalid-message-sender') else 'importer-limitation')
+    recovery = path.with_suffix('.recovery.json')
+    if recovery.exists() and row['status'] in ('held', 'waiting'):
+        record = json.loads(private_bytes(recovery, 65536))
+        mid = record.get('message_id')
+        if (type(record.get('version')) is not int or record.get('version') != 1
+                or record.get('source_key') != digest
+                or record.get('recipient') != row['to']
+                or record.get('state') != 'forwarded-original'
+                or not isinstance(mid, str) or not re.fullmatch(r'[0-9a-f]{32}', mid)):
+            row.update(status='review', reason='recovery-record-invalid-or-mismatched')
+        else:
+            row.update(status='recovery-forward-recorded', original_status=row['status'],
+                       recovery_message_id=mid)
     return row
 
 

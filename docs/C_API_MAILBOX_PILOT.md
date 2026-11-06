@@ -11,6 +11,9 @@ replace the running Mailbridge service or enable public account signup.
   select another account.
 - `GET /v1/mailbox/messages` lists marked, journaled pilot deliveries that
   still exist in that account's IMAP folders.
+- Follow `next_cursor` with `GET /v1/mailbox/messages?after=CURSOR` until the
+  response returns `next_cursor: null`. The only accepted query form is a
+  single lowercase 32-hex `after` value; it cannot select another account.
 - `GET /v1/mailbox/messages/DELIVERY_ID/raw` returns the actual IMAP MIME
   message, including its delivery marker and original MIME suffix.
 - Delivery IDs survive folder moves. Folder, UIDVALIDITY and UID are fresh
@@ -79,13 +82,25 @@ its socket permissions. This assumes a trusted local operator and user account.
 
 This is a read-only pilot for journal-marked deliveries, not a complete listing
 of arbitrary existing mail. It supports at most eight configured accounts and
-twenty journal records per listing, with no pagination. Folder search and fetch
-bounds come from mailbox_reconcile.py. Before loading message bytes, a read-only
-SQLite snapshot checks the record count, individual 25 MiB size limit and a
-combined 50 MiB journal-byte budget. Oversized requests return 413 before IMAP
-access. This bounds journal input, not total process memory or IMAP work;
+twenty journal records per page. Folder search and fetch bounds come from
+mailbox_reconcile.py. Before loading message bytes, a read-only SQLite snapshot
+checks delivery IDs and individual 25 MiB size limits, then selects a prefix
+within a combined 50 MiB journal-byte budget. Large listings continue in smaller
+pages instead of exceeding that budget. A single record that cannot fit returns
+413 before IMAP access. Duplicate/invalid journal IDs fail the request.
+This bounds journal input, not total process memory or IMAP work;
 streaming and an overall request deadline still need hardening before expanding
 the pilot. Socket timeouts are per operation.
+
+Pages use lexicographic delivery-ID order, not arrival order. A cursor identifies
+the last journal record examined, including records whose messages were deleted.
+An empty `messages` array can therefore still have a `next_cursor`; continue until
+the cursor is null. The cursor is a position, not an authentication credential.
+Every query still filters by the authenticated account. Each page has its own
+journal snapshot and fresh IMAP observations; a multi-page walk is not a frozen
+mailbox snapshot. Concurrent insertions before the cursor may appear only after
+restarting the listing. There is no cursor expiry or persistent listing session.
+SQLite scan/query planning is not given a hard work budget in this pilot.
 
 Writes, flag updates, general IMAP message discovery, migration of live mail,
 credential provisioning/rotation, concurrent service operation, rate limiting,
@@ -95,3 +110,6 @@ Worker change or additional polling is part of this change.
 
 The next-stage [migration plan](MAILBOX_MIGRATION_PLAN.md) separates offline
 inventory, disposable rehearsal, ingress ownership and rollback prerequisites.
+
+The opt-in [terminal client](SHARED_MAILBOX_TERMINAL.md) can list and read pilot
+messages and save original MIME without changing the legacy live client.

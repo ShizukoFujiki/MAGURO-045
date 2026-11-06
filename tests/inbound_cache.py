@@ -77,6 +77,50 @@ class CacheTests(unittest.TestCase):
     def run_poll(self, **kwargs):
         return poll.poll_once(self.kv, self.spool, SENDERS, SINCE, '', '', **kwargs)
 
+    def test_exact_importer_hold_is_persisted_and_cached_without_delivery(self):
+        path, key = self.seed(raw=RAW.split(b'Hello from')[0])
+        counts = self.run_poll(sender_policy='authenticated')
+        self.assertEqual(counts['held'], 1)
+        self.assertEqual(counts['imported'], 0)
+        record = json.loads(path.with_suffix('.screen.json').read_text())
+        self.assertEqual(record['reason'], 'no-readable-message-body')
+        self.assertEqual(self.run_poll(sender_policy='authenticated')['cached'], 1)
+        self.assertEqual(self.kv.receipts, {})
+
+    def ownership(self, owner='paused'):
+        from mailbox_ingress_owner import initialize, transition
+        root = self.spool / 'owner'
+        root.mkdir(mode=0o700)
+        initialize(root, [META['envelopeTo']])
+        if owner == 'paused':
+            transition(root, META['envelopeTo'], 0, 'legacy', 'paused')
+        return root
+
+    def test_paused_owner_blocks_pending_import_and_receipt_recovery(self):
+        root = self.ownership()
+        path, key = self.seed(raw=RAW)
+        with patch.object(poll, 'acknowledge') as ack:
+            self.assertEqual(self.run_poll(ingress_ownership=root)['errors'], 1)
+            ack.assert_not_called()
+        self.seed(processed=True, raw=RAW)
+        path.with_suffix('.ack.json').unlink()
+        with patch.object(poll, 'acknowledge') as ack:
+            self.assertEqual(self.run_poll(ingress_ownership=root, refresh=True)['errors'], 1)
+            ack.assert_not_called()
+
+    def test_owner_is_locked_across_both_import_and_acknowledgment(self):
+        from mailbox_ingress_owner import transition, OwnershipRequired
+        root = self.ownership(owner='legacy')
+        self.seed(raw=RAW)
+        def check_busy(*args, **kwargs):
+            with self.assertRaises(OwnershipRequired):
+                transition(root, META['envelopeTo'], 0, 'legacy', 'paused')
+            return 'a' * 32
+        with patch.object(poll, 'import_message', side_effect=check_busy) as importer, patch.object(poll, 'acknowledge', side_effect=check_busy) as ack:
+            self.assertEqual(self.run_poll(ingress_ownership=root)['imported'], 1)
+            importer.assert_called_once()
+            ack.assert_called_once()
+
     def test_101_warm_archives_need_one_list_and_no_per_key_reads(self):
         for n in range(1, 102):
             self.seed(n, processed=n <= 57)
