@@ -218,3 +218,14 @@ the live checkout's ignored `.runtime/kv-polling-backup-*` directory for rollbac
 
 Large archives still need pagination checkpoints, retention planning and quota
 monitoring. No billing plan change or shorter timer interval is required here.
+
+## Multiple DKIM signatures
+
+Cloudflare can report separate DKIM results for a sender and its delivery relay.
+The importer evaluates each result separately and requires a passing signature
+for the exact visible From domain. A passing relay signature alone is not enough.
+SPF for the envelope sender and DMARC for the visible From domain must also pass.
+Malformed or conflicting identity properties and duplicate gateway result headers
+remain held. The screening cache includes the implementation digest, so a code
+change invalidates old cached decisions without changing the polling interval.
+See RFC 8601 section 2.7.1 and RFC 6008.
