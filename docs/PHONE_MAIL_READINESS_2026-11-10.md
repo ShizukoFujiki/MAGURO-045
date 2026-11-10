@@ -16,10 +16,13 @@ reports its isolated queue acceptance passed on merged commit
 - November 10 public DNS checks returned no A/AAAA records for
   `mail.hymecymeyseh.fun` or `postoffice.hymecymeyseh.fun`; the domain MX records
   point to Cloudflare. The server is `192.168.1.46` behind gateway `192.168.1.1`
-  and has globally scoped IPv6 addresses, but router forwarding, firewall policy,
-  ISP inbound reachability and IPv6 reachability from an external network have
-  not been verified. Tailscale `100.75.180.84` is available only for temporary
-  private staging; public client access needs verified DNS and an inbound path.
+  and has globally scoped IPv6 addresses. The current public egress IPv4 is
+  `68.192.241.140`, matching Auroraixion's independent observation. The gateway
+  responds with a Linksys Smart Wi-Fi page, but its WAN status requires login.
+  Router forwarding, firewall policy, ISP inbound reachability and IPv6
+  reachability from an external network have not been verified. Tailscale
+  `100.75.180.84` is available only for temporary private staging; public client
+  access needs verified DNS and an inbound path.
 - Auroraixion's isolated queue test passed authentication/TLS, relay and sender
   ownership, MIME preservation, queue ID retention across orderly restart, and
   temporary failure when the filter was offline. No live service or mailbox was
@@ -30,6 +33,9 @@ reports its isolated queue acceptance passed on merged commit
   available mail.
 - `maildev` cannot run sudo or read root-only logs/results. Administrator
   installation and evidence handoff are required.
+- Readable `/var/backups` entries are operating-system package metadata. Maildev
+  cannot inspect root-only backup folders; no mailbox backup or restore has been
+  verified from this account.
 
 ## Decisions needed before live deployment
 
