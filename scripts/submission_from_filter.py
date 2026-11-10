@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Pilot-only ownership Milter: validate headers, privately capture, then DISCARD.
+"""Sender ownership Milter with explicit capture/discard or queue acceptance.
 
-This has no production delivery mode. Successful messages are acknowledged by
-Postfix but discarded from its queue after private test capture.
+Queue mode validates ownership without capturing or modifying message contents.
+Postfix remains responsible for durable queue acceptance and actual delivery.
 """
 import argparse
 import base64
@@ -105,6 +105,7 @@ class Handler(socketserver.BaseRequestHandler):
         identity = None
         headers, body = [], bytearray()
         header_size = 0
+        body_size = 0
         validated = False
         try:
             while True:
@@ -138,6 +139,7 @@ class Handler(socketserver.BaseRequestHandler):
                     pending_identity = None
                     headers, body = [], bytearray()
                     header_size, validated = 0, False
+                    body_size = 0
                     if command == b'A':
                         continue
                 elif command == b'L':
@@ -156,22 +158,29 @@ class Handler(socketserver.BaseRequestHandler):
                     validate(headers, identity, self.server.owners)
                     validated = True
                 elif command == b'B':
-                    if len(body) + len(data) > MAX_BODY:
+                    body_size += len(data)
+                    if body_size > MAX_BODY:
                         raise PolicyError('Pilot message limit exceeded')
-                    body.extend(data)
+                    if not self.server.queue_only:
+                        body.extend(data)
                 elif command == b'E':
                     if not validated:
                         raise PolicyError('Header validation incomplete')
                     validate(headers, identity, self.server.owners)
-                    capture = self.server.capture_dir / (uuid.uuid4().hex + '.json')
-                    with open(capture, 'x', encoding='utf-8') as output:
-                        json.dump({'identity': identity, 'headers': headers,
-                                   'body_base64': base64.b64encode(body).decode('ascii')}, output)
-                        output.flush()
-                        os.fsync(output.fileno())
-                    # Capture test sink only: never enqueue or relay this message.
-                    response = b'd'
+                    if self.server.queue_only:
+                        # ACCEPT leaves the unmodified message in Postfix's queue path.
+                        # This is not confirmation of final delivery or durable storage.
+                        response = b'a'
+                    else:
+                        capture = self.server.capture_dir / (uuid.uuid4().hex + '.json')
+                        with open(capture, 'x', encoding='utf-8') as output:
+                            json.dump({'identity': identity, 'headers': headers,
+                                       'body_base64': base64.b64encode(body).decode('ascii')}, output)
+                            output.flush()
+                            os.fsync(output.fileno())
+                        response = b'd'
                     identity, headers, body, validated = None, [], bytearray(), False
+                    body_size = 0
                 elif command not in (b'C', b'H', b'T', b'R', b'U', b'M'):
                     self.request.sendall(frame(b't'))
                     return
@@ -188,13 +197,16 @@ class Handler(socketserver.BaseRequestHandler):
 
 class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
+    queue_only = False
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', required=True)
     parser.add_argument('--owners', required=True)
-    parser.add_argument('--capture-dir', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--capture-dir', help='Privately capture test mail, then DISCARD')
+    mode.add_argument('--queue', action='store_true', help='Validate and allow Postfix queueing; do not capture')
     parser.add_argument('--user')
     args = parser.parse_args()
     os.umask(0o077)
@@ -207,7 +219,8 @@ def main():
     with Server(args.socket, Handler) as server:
         os.chmod(args.socket, 0o600)
         server.owners = owners
-        server.capture_dir = Path(args.capture_dir)
+        server.queue_only = args.queue
+        server.capture_dir = Path(args.capture_dir) if args.capture_dir else None
         server.serve_forever()
 
 

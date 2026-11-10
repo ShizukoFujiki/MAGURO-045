@@ -119,6 +119,34 @@ class WireTests(unittest.TestCase):
         with self.connect() as client:
             self.assertEqual(self.exchange(client, b'?'), b't')
 
+    def test_queue_accepts_owned_message_without_capture_and_resets_identity(self):
+        self.server.queue_only = True
+        self.server.capture_dir = None
+        with self.connect() as client:
+            self.assertEqual(self.message(client, PILOT, ALIAS), b'c')
+            self.assertEqual(self.exchange(client, b'B', b'original\x00binary\r\n'), b'c')
+            self.assertEqual(self.exchange(client, b'E'), b'a')
+            self.assertTrue(self.message(client, None).startswith(b'y550'))
+        self.assertEqual(list(self.base.glob('*.json')), [])
+
+    def test_queue_rejects_foreign_sender_and_unvalidated_end(self):
+        self.server.queue_only = True
+        with self.connect() as client:
+            self.assertTrue(self.message(client, PILOT, OTHER).startswith(b'y550'))
+        with self.connect() as client:
+            self.assertTrue(self.exchange(client, b'E').startswith(b'y550'))
+        self.assertEqual(list(self.base.glob('*.json')), [])
+
+    def test_queue_enforces_cumulative_body_limit_without_capture(self):
+        self.server.queue_only = True
+        with self.connect() as client:
+            self.assertEqual(self.message(client, PILOT), b'c')
+            chunk = b'x' * (mod.MAX_BODY // 2)
+            self.assertEqual(self.exchange(client, b'B', chunk), b'c')
+            self.assertEqual(self.exchange(client, b'B', chunk), b'c')
+            self.assertTrue(self.exchange(client, b'B', b'x').startswith(b'y550'))
+        self.assertEqual(list(self.base.glob('*.json')), [])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -13,7 +13,8 @@ timer, and Cloudflare MX routing are preserved. Public ports stay closed.
 
 - `deploy/postfix-pilot/`: required STARTTLS, Dovecot SASL, exact envelope sender
   ownership, authentication-only relay, loopback `127.0.0.1:1587`, and DATA rejection.
-- `scripts/submission_from_filter.py`: test-only Milter, private capture and discard.
+- `scripts/submission_from_filter.py`: ownership Milter with explicit capture/discard
+  or queue acceptance; the administrator runtime runner still uses capture/discard.
 - `tests/submission_from_filter.py`: policy and actual Unix-socket protocol tests.
 - `tests/submission_config.py`: installed Postfix parsing and sender-map checks.
 - `scripts/dovecot_pilot.py`: disposable LMTP/IMAP, MIME, isolation, and SASL tests.
@@ -88,10 +89,12 @@ missing, duplicate, malformed, and multiple From addresses; forged Sender and
 unsupported Resent headers; exact MIME body preservation for synthetic HTML and
 two attachments; and temporary SMTP deferral when the filter stops.
 
-The filter is a capture-and-discard sink. Accepted SMTP test messages are saved
+The runtime runner selects the filter's capture-and-discard mode. Accepted SMTP test messages are saved
 as private JSON captures and discarded from the Postfix queue. Captures contain
 headers and base64 MIME body bytes, not an authoritative raw-wire archive.
-There is deliberately no production delivery mode. No external message is sent.
+The separate `--queue` mode permits Postfix queueing without capturing content;
+it is not enabled by this runner. See [queue-mode staging](SUBMISSION_QUEUE_STAGING.md).
+No external message is sent by the runner.
 
 On completion or normal interruption the runner stops its processes and restores
 the original filter configuration and DATA rejection. It verifies both test ports
