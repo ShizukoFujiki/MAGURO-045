@@ -1,7 +1,10 @@
 # Phone mail readiness — November 10, 2026
 
-The goal is a one-mailbox pilot on the existing Ubuntu server. No new paid
-hosting or provider is planned. Merging PR #25 did not deploy it; Auroraixion
+The goal is a one-mailbox pilot on the existing Ubuntu server with ordinary
+phone access that does not require a VPN for ongoing use. No new paid hosting or
+provider is planned. A Tailscale-only connection may be used for a short private
+staging check, but is not the target service experience. Merging PR #25 did not
+deploy it; Auroraixion
 reports its isolated queue acceptance passed on merged commit
 `9500cf341ae8041750cec6ef025583c920793350` (see
 [queue staging](SUBMISSION_QUEUE_STAGING.md)).
@@ -11,8 +14,9 @@ reports its isolated queue acceptance passed on merged commit
 - Latest read-only live check from Jellyfindev: Postfix active with SMTP only at
   `127.0.0.1:25`; Dovecot masked and inactive; no listeners on 993 or 587.
 - `mail.hymecymeyseh.fun` currently has no A/AAAA response. MX continues to point
-  to Cloudflare. The server has Tailscale address `100.75.180.84`; this provides
-  a candidate private route if the owner selects Tailscale for the first pilot.
+  to Cloudflare. The server has Tailscale address `100.75.180.84`, usable only
+  for a temporary private staging check; public client access needs a working
+  hostname and verified inbound network path.
 - Auroraixion's isolated queue test passed authentication/TLS, relay and sender
   ownership, MIME preservation, queue ID retention across orderly restart, and
   temporary failure when the filter was offline. No live service or mailbox was
@@ -29,10 +33,11 @@ reports its isolated queue acceptance passed on merged commit
 1. The owner selected `auroraixion@hymecymeyseh.fun` as the first phone pilot
    mailbox. Confirm this account is provisioned in the reviewed mailbox backend
    and map its incoming imports before configuring a phone.
-2. Confirm whether the first phone test may use Tailscale. Public access without
-   Tailscale needs a reachable hostname, trusted renewing certificate and
-   verified inbound port forwarding/ISP support. Confirm Apple Mail or Outlook
-   and the phone after the access route is selected.
+2. Public access without Tailscale needs a reachable hostname, trusted renewing
+   certificate and verified inbound port forwarding/ISP support. Confirm the
+   selected phone and Apple Mail or Outlook before the acceptance test. A
+   temporary Tailscale check can validate mailbox behavior sooner, but does not
+   complete the public-access goal.
 3. DevOps confirms what backs up the selected mailbox, imported originals,
    delivery journal/receipts, configuration and credentials; off-server copy,
    retention and an isolated tested restore, including mail accepted after a
