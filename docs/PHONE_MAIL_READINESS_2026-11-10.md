@@ -13,10 +13,13 @@ reports its isolated queue acceptance passed on merged commit
 
 - Latest read-only live check from Jellyfindev: Postfix active with SMTP only at
   `127.0.0.1:25`; Dovecot masked and inactive; no listeners on 993 or 587.
-- `mail.hymecymeyseh.fun` currently has no A/AAAA response. MX continues to point
-  to Cloudflare. The server has Tailscale address `100.75.180.84`, usable only
-  for a temporary private staging check; public client access needs a working
-  hostname and verified inbound network path.
+- November 10 public DNS checks returned no A/AAAA records for
+  `mail.hymecymeyseh.fun` or `postoffice.hymecymeyseh.fun`; the domain MX records
+  point to Cloudflare. The server is `192.168.1.46` behind gateway `192.168.1.1`
+  and has globally scoped IPv6 addresses, but router forwarding, firewall policy,
+  ISP inbound reachability and IPv6 reachability from an external network have
+  not been verified. Tailscale `100.75.180.84` is available only for temporary
+  private staging; public client access needs verified DNS and an inbound path.
 - Auroraixion's isolated queue test passed authentication/TLS, relay and sender
   ownership, MIME preservation, queue ID retention across orderly restart, and
   temporary failure when the filter was offline. No live service or mailbox was
