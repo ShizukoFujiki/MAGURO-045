@@ -44,18 +44,46 @@ capture files, no inherited authentication on a second message, cross-account
 and incomplete-header rejection, and cumulative body-limit enforcement. Existing
 capture/discard and abort tests remain in place. These tests do not start Postfix.
 
-## Administrator acceptance still required
+## Administrator acceptance result — November 10, 2026
 
-Before using an actual mailbox, provision a distinct stopped Postfix test instance
-with a durable queue, no external transport and a private delivery sink. Use
-synthetic messages only. Verify STARTTLS certificate validation, no AUTH before
-TLS, password failure, unauthenticated relay rejection, envelope and visible
-sender ownership, and temporary deferral when the filter stops. For a valid
-message, record SMTP completion and queue ID, inspect the queued MIME, restart
-the instance and demonstrate retained queue state. Confirm both submission and
-filter failures do not report a false success. Then separately authorize and
-test actual relay delivery before changing any live listener.
+Auroraixion reports that the isolated runner at the administrator staging path
+passed against merged commit `9500cf341ae8041750cec6ef025583c920793350`:
+
+- Queue manager enabled, no outbound transport service, services bound to loopback.
+- TLS/authentication, wrong-password rejection, relay denial and account/sender
+  ownership checks passed.
+- Authorized synthetic HTML/two-attachment MIME received SMTP 250 and a queue ID;
+  MIME body bytes were retained with LF normalization.
+- Queue IDs and queued MIME digests survived an orderly Postfix restart.
+- Filter outage returned a temporary failure and did not queue the message.
+- Isolated services stopped and test listeners closed.
+
+This is administrator-reported isolated acceptance. It does not prove power-loss
+durability, external delivery or phone-client acceptance. No live service, mailbox
+or delivery path changed. The root-only detailed result is on the administrator's
+host at `/var/lib/mailbridge-queue-stage-20261110T180946Z-1a7412a6/result.json`;
+maildev cannot independently read that protected file.
+
+## Remaining cutover gates
+
+Before using a real mailbox, obtain DevOps' backup/restore confirmation and agree
+an administrator maintenance window, reviewed live paths/units, rollback, and
+credential enrollment/recovery. Then verify trusted renewing TLS, Dovecot/IMAP
+account isolation, authenticated submission, inbox import into the same mailbox
+store, and one-owner phone acceptance. Keep signup's existing loopback relay.
 
 Keep the current Postfix relay, existing inboxes, inbound timer and public ports
 unchanged during this stage. Administrator privileges, trusted certificates,
 paired backup recovery and shared mailbox integration remain deployment gates.
+
+## Existing repository runner scope
+
+`tests/submission_runtime.py` remains the older policy/header runner: it starts
+the isolated Postfix instance with DATA rejected and has no queue manager. Its
+`--header-filter` mode routes accepted synthetic mail to the capture/discard
+Milter. It does not exercise `--queue` or prove queue persistence. Queue-mode
+acceptance above used Auroraixion's separate administrator runner.
+
+The detailed runner source/result should be placed in the shared repository or
+provided as a reviewed non-secret handoff before future maintainers can reproduce
+this acceptance. Do not copy private credentials or mailbox data into Git.
