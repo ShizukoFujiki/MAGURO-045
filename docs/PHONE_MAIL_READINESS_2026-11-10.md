@@ -26,11 +26,13 @@ reports its isolated queue acceptance passed on merged commit
 
 ## Decisions needed before live deployment
 
-1. Pick the mailbox address for the pilot. Do not infer it from the signup test
-   recipient or a developer address.
-2. Pick Apple Mail or Outlook on which phone, and whether the first test may use
-   Tailscale. Public access without Tailscale needs a reachable hostname, trusted
-   renewing certificate and verified inbound port forwarding/ISP support.
+1. The owner selected `auroraixion@hymecymeyseh.fun` as the first phone pilot
+   mailbox. Confirm this account is provisioned in the reviewed mailbox backend
+   and map its incoming imports before configuring a phone.
+2. Confirm whether the first phone test may use Tailscale. Public access without
+   Tailscale needs a reachable hostname, trusted renewing certificate and
+   verified inbound port forwarding/ISP support. Confirm Apple Mail or Outlook
+   and the phone after the access route is selected.
 3. DevOps confirms what backs up the selected mailbox, imported originals,
    delivery journal/receipts, configuration and credentials; off-server copy,
    retention and an isolated tested restore, including mail accepted after a
