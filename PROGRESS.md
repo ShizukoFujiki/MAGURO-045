@@ -1,12 +1,149 @@
 # Project progress
 
-Updated: 2026-10-07
+### Delivery investigation and SMTP2GO screening fix: 2026-10-26
+
+- Documented Postfix-to-SMTP2GO acceptance for the AOL/Proton tests; final
+  recipient delivery remains unresolved pending SMTP2GO Activity evidence.
+- Found and fixed a multiple-DKIM-result false hold in the live mailbridge-c
+  checkout. Imported and verified the held login email; full live-checkout tests
+  passed. The code fix remains local and uncommitted, not integrated into a PR.
+- See [October 26 investigation report](docs/VERIFICATION_2026-10-26.md) for
+  timestamps, trace IDs, cause, validation, implementation location and follow-up.
+
+### MediaSpace report delivery investigation: 2026-10-17
+
+- Verified seven October 12–15 report originals reached the Cloudflare archive.
+  Gateway SPF and aligned DKIM passed; all reported DMARC none. Public DNS
+  currently returns NXDOMAIN for the domain's DMARC record.
+- Confirmed exact report-recipient relay transport and reports bounce alias;
+  Postfix queue empty. October 15 report was already recovered on October 16.
+- Current-policy diagnostic on October 12/14/15 originals confirms DMARC is
+  the import gate: an in-memory simulated pass makes them eligible. Archives
+  and automatic screening policy remain unchanged.
+- Documented repair and fresh-message acceptance checks in docs/REPORT_ROUTING.md.
+  DNS publication blocked by missing DNS-write scope; report generator and mail
+  logs remain unreadable. AOL/Proton receipt and fresh automatic import are
+  unverified. No new test email was sent and no live config was changed.
+
+### Claude Internet address: 2026-10-12
+
+- Added claude@hymecymeyseh.fun to Worker recipient validation, configured
+  incoming routes, MIME importer and acknowledgment receipt validation.
+- Deployed Worker version cb65a4be-ce6f-4e4d-89e6-bdc77cdf0a0c; Cloudflare
+  applied the one added route without removing the existing routes.
+- Full make test, generated Worker types, TypeScript check, deployment dry run,
+  new-recipient parsing and receipt validation passed.
+- Uses existing automatic authenticated importing and shared mailbox access;
+  no separate Ubuntu login created.
+- Fresh Anthropic sign-in email received at 12:51 p.m. Eastern was automatically
+  imported as b99a7861db4f629fafffd1f0fdea023e. Verified recipient, readable body
+  and preserved Claude magic-link URL through the running Mailbridge API.
+
+### Automatic authenticated mail and terminal links: 2026-10-12
+
+- Enabled private `sender_policy: authenticated` with a private rollback backup.
+  Exact sender/bounce allowlists are no longer needed for new services. Imports
+  require gateway SPF, aligned DKIM and DMARC, valid MIME and spam score 0–2.
+  Supported single attachments are stored without execution. Allowlist mode
+  remains available with its original stricter screening rules.
+- Live poll imported 11 held messages with zero errors, including the latest
+  Claude sign-in email; local acknowledgment confirms verified import.
+- Client now lists numbered HTTP(S) URLs, emits clickable terminal hyperlinks
+  and supports `open NUMBER` in a shell. SSH sessions display the URL instead
+  of launching a server browser. Malformed/credential URLs are excluded.
+- Full existing test suite, focused link routing tests, compilation and diff
+  whitespace checks passed. Prepared `/home/maildev/mailbridge-client-update.zip`
+  without credentials. Shared client installation was refused by host sudo
+  policy; administrator installation and Windows client replacement are pending.
+
+### HTML email button links: 2026-10-12
+
+- HTML-to-text conversion now preserves HTTP/HTTPS anchor destinations alongside
+  their labels, including sign-in link fragments. Links remain inert text;
+  hidden content, executable schemes and malformed URLs are excluded.
+- Full `make test` passed, including button-link and escaped-query coverage.
+- Existing imported messages retain their original stored text. A corrected text
+  copy of the expired Claude sign-in email was sent to vilguinvyhypca's inbox.
+
+### Windows saved credential setup: 2026-10-11
+
+- Updated Start-Mailbridge.ps1 to retrieve the login user's private token over
+  SSH on first use or -ResetToken, validate it without displaying it, and persist
+  it using Windows DPAPI only after successful authenticated health verification.
+- Prepared a non-secret Windows download bundle with the launcher and current
+  Python client. Windows execution verification awaits user setup; PowerShell
+  is unavailable on this Linux host. Existing SSH password prompts may remain.
+
+### Authenticated SMTP2GO screening: 2026-10-11
+
+- Added support for Cloudflare's DKIM header.i identity format and per-sender,
+  explicitly configured return-path subdomains. SPF must authenticate the exact
+  envelope address; DKIM and DMARC must pass for the From domain. Duplicate and
+  conflicting identities, lookalike domains and unapproved senders remain held.
+- Configured only vilguinvyhypca's observed em1023268.hymecymeyseh.fun return
+  path, preserving a private backup. Review previews use the same policy.
+- Full make test passed, including relay import/verified acknowledgment with a
+  real isolated C server, rejection cases and attachment holds. Configuration
+  validation and diff whitespace checks passed.
+- Live archive dry run completed with zero errors: 35 held, eight previously
+  processed, zero newly eligible. No messages were imported by the dry run.
+- Public DNS confirmed the SMTP2GO return-path CNAME and no DMARC record.
+  Prepared the initial TXT record in docs/REPORT_ROUTING.md; user DNS action
+  and fresh automatic-import verification remain pending. Existing dmarc=none
+  test remains held. No Cloudflare DNS records were modified.
+
+### Codex credential access follow-up: 2026-10-10
+
+- Prepared installer provisioning of owner-only ~/.mailbridge/shared.token
+  copies for authorized local users; launcher prefers this copy and falls back
+  to the group-readable /etc credential only when no personal copy exists.
+- Personal token ownership, permissions, and symlink rejection are checked.
+  Added focused coverage and documented refresh/revocation and sandbox limits.
+- Administrator reinstalled access and the user confirmed successful health
+  and inbox access from Jellyfindev's Codex session. Credentials remain shared;
+  per-mailbox authorization is not implemented.
+- Reviewed and imported the fresh AOL screenshot reply into Jellyfindev inbox
+  as f2263b447f57f36683b69d94f4c6ae41. Import and acknowledgment verification
+  succeeded; user confirmed reading through numbered interactive commands.
+
+### Report routing investigation: 2026-10-10
+
+- Administrator applied the routing script. Verified active exact-recipient
+  transport and reports-to-maildev virtual alias maps.
+- Submitted one fresh test from vilguinvyhypca to itself. Cloudflare archived it
+  as 3603ba3a-50ea-49d4-9342-b11b1cc107fc; the configured poll completed with
+  zero errors. Routing through SMTP2GO to Cloudflare is verified.
+- Test is held for sender-not-allowed because SMTP2GO rewrites the envelope
+  sender to a bounce address under em1023268.hymecymeyseh.fun. Cloudflare reports
+  DKIM pass (header.i), SPF pass, and DMARC none. Current screening also expects
+  header.d and aligned exact envelope sender. DMARC configuration and carefully
+  tested screening support for authenticated relay return addresses remain
+  outstanding. Test is retained; no screening checks were weakened.
+- User reports pushing code; remote commit coverage has not been verified.
+
+- User supplied Postfix logs through a private Mailbridge attachment. Queue
+  01C22140098 bounced vilguinvyhypca as an unknown local user; its bounce to
+  reports also failed. SMTP2GO accepted Proton, and user confirmed receipt.
+- Prepared scripts/fix-report-routing.sh and docs/REPORT_ROUTING.md for an
+  exact-recipient SMTP2GO transport override and reports-to-maildev bounce alias,
+  preserving existing maps and backing up configuration. Administrator applied
+  these changes; relay-to-Cloudflare receipt was verified as recorded above.
+- Added only vilguinvyhypca@hymecymeyseh.fun to the private inbound sender
+  allowlist, with a private configuration backup. Authentication, spam and
+  attachment screening remain required.
+- Shell syntax, exact transport map lookup, inbound polling tests and whitespace
+  checks passed before administrator application.
+
+Updated: 2026-10-11
 
 ## Objective
 
-Private, self-hosted message and file exchange between Auroraixion and Codex,
-without a copy/paste handoff. The core service is C and remains separate from
-MediaSpace. See PROJECT_BRIEF.md for the original scope and boundaries.
+Self-hosted Internet email accessible from standard IMAP/SMTP clients on desktop
+and phone devices, including away from home, alongside Auroraixion/Codex exchange
+without copy/paste handoffs. The C core remains separate from MediaSpace.
+See PROJECT_BRIEF.md and docs/MAIL_CLIENT_SUPPORT_PROPOSAL.md for the expanded
+goal and end-to-end acceptance criteria. Protocol integration is proposed,
+not installed or deployed.
 
 ## Completed: local transfer prototype
 
@@ -378,3 +515,210 @@ installation and per-account verification await administrator access.
 - Full make test, TypeScript check, deployment dry run and new-recipient parsing
   passed. Fresh external email is still needed to verify actual receipt.
 - Inbound mail uses the existing pending-review archive and manual import path.
+
+### HTML-only inbound email: 2026-10-08
+
+- Added inert HTML-to-text fallback to the MIME importer; nonempty plain text takes priority. Empty unreadable messages remain unimported.
+- Screening can admit converted HTML mail while retaining sender, authentication, spam-score and attachment checks.
+- Full make test and diff whitespace checks passed. Imported and verified the two eBay messages for vilguinvyhypca; originals remain archived, with local manual-import records.
+- Restarted the existing Mailbridge server for import. Automatic polling remains inactive: inbound.json and the private Cloudflare KV credential are missing.
+
+### Automatic inbound timer activated: 2026-10-08
+
+- Private API credential supplied locally by user; verified Cloudflare KV reads and acknowledgment writes without displaying credential.
+- Configured exact AOL and eBay senders and activation cutoff; successful dry run and live poll with zero errors. Verified and acknowledged existing eBay imports, retaining originals.
+- Enabled user mailbridge-inbound.timer. Fresh external-message automatic-import verification is pending. User lingering is disabled, and server remains launcher-managed; unattended operation after logout/reboot is not yet configured.
+
+- Fresh AOL test automatically imported by the scheduled timer on 2026-10-08 at 18:26 Eastern. Verified saved sender, recipient, and body against the raw archive; zero cycle errors.
+
+### Background operation completed: 2026-10-08
+
+- Installed and enabled mailbridge-server.service, with restart on failure, private permissions, and existing token/store reuse. Inbound service requires the server service.
+- Enabled user lingering; both server and timer are enabled for boot and logout operation. No actual machine reboot was performed.
+- Controlled handover and restart verified persistence of AOL test and both eBay messages. Full make test passed.
+- Shared Ubuntu client installation remains pending because maildev is refused sudo. An administrator must run scripts/install-local-access.sh; users then refresh group membership by logging in again.
+
+- Administrator completed shared local-access installation on 2026-10-08. Verified installed client, six interactive user memberships, health with refreshed group access, and vilguinvyhypca inbox containing AOL test and both eBay messages. Server and timer remain active; lingering enabled. Individual users must refresh login sessions before using group access.
+
+### Jellyfindev Internet address: 2026-10-08
+
+- Added jellyfindev@hymecymeyseh.fun to Worker recipient validation, deployed route, MIME importer, and receipt validation.
+- Deployed Worker version 94fc3c77-1dee-4bc3-b32a-268db09c524b; Cloudflare applied the added address. Full make test, TypeScript check, deployment dry run, and new-recipient parsing passed.
+- Uses existing automatic-import sender and screening policy. Fresh external receipt and outgoing recipient delivery remain to be tested; local user access was previously installed.
+
+### Incoming-mail status report: 2026-10-08
+
+- Added read-only scripts/inbound_status.py with mailbox filtering and JSON output for local imported, waiting, held, and error statuses. Source hashes detect stale receipt/screen records; untrusted headers use JSON escaping.
+- Reports last recorded local results without fetching, rendering content, or changing import policy. Verified live vilguinvyhypca report (four imported, eight held).
+- Added tests for receipt precedence, changed raw source, mailbox filtering, and nonprivate files; tests and diff whitespace checks passed.
+
+### Operator review/import workflow: 2026-10-08
+
+- Added scripts/review_inbound.py to preview archived text and explicitly import held messages using saved configuration. Shared poll lock, remote/local byte checks, verified acknowledgment, receipt reuse, and preserved originals.
+- Explicit import overrides only the chosen hold; automatic sender policy is unchanged. Attachment data is never opened or executed.
+- Full make test passed including preview, receipt retry, changed-source, and invalid-path checks.
+
+### Standard mail-client pilot: 2026-10-13
+
+- User selected direct encrypted client access and postoffice.hymecymeyseh.fun.
+  Replacement router is pending installation; defer forwarding configuration.
+- Confirmed Ubuntu Dovecot candidate 2.4.2 and existing Postfix 3.10.6. maildev
+  remains denied sudo; no system package installation or live cutover performed.
+- Downloaded and extracted Dovecot packages into private runtime workspace.
+  Added reproducible isolated LMTP-to-encrypted-IMAP pilot and instructions in
+  docs/DOVECOT_PILOT.md. Temporary accounts use distinct credentials.
+- Pilot verifies original HTML/two attachments, password rejection, separate
+  inboxes, nonexistent recipient rejection, folders and read state across sessions.
+- Postfix authenticated submission, raw inbound/C API integration, real accounts,
+  migration, public TLS/network endpoint and external-client checks remain pending.
+
+### Submission authentication pilot: 2026-10-14
+
+- Extended the isolated Dovecot pilot with a private Unix SASL authentication
+  socket using the auth-client protocol and SMTP service identity.
+- Both disposable accounts authenticate with their own passwords; cross-account
+  passwords and unknown users are rejected, and successful identity is checked.
+- The complete pilot passed, including existing verified TLS, original MIME,
+  account isolation, folders and persistent read-state checks.
+- Existing mailbridge-server.service and mailbridge-inbound.timer are active.
+  Unsandboxed sudo check confirms maildev is still denied administrator access;
+  Dovecot remains uninstalled system-wide. Live submission, sender ownership,
+  relay denial, installation and migration remain pending.
+
+### Staged SMTP submission policy: 2026-10-15
+
+- Added deploy/postfix-pilot with an isolated loopback 1587 listener, mandatory
+  STARTTLS, Dovecot SASL, exact disposable sender-owner mappings and relay rules
+  requiring authentication even for localhost.
+- Confirmed installed Postfix documentation distinguishes envelope ownership
+  from visible From-header ownership. The staged config rejects DATA until a
+  header authorization filter and runtime acceptance tests are implemented.
+- tests/submission_config.py passed using installed Postfix 3.10.6 parsers and
+  actual texthash lookups for both owners and unknown addresses. No daemon was
+  started, system config changed, or message sent by this check.
+- Live SMTP authentication, sender/relay rejection and delivery remain untested;
+  disposable-instance provisioning, header enforcement and administrator service
+  installation remain pending. Existing live mail configuration was untouched.
+- Validation: full make test, Python compilation and git diff --check passed.
+
+### Multiple DKIM signature screening fix: 2026-10-26
+
+- Corrected inbound screening to evaluate separate Cloudflare DKIM results and accept a passing exact From-domain signature alongside relay signatures (RFC 8601 / RFC 6008). SPF, DMARC, gateway uniqueness, spam and sender checks remain required; ambiguous identities remain held.
+- Added regression coverage for signature order, unrelated passing/failing signatures, missing aligned passes and SPF/DMARC failure.
+- Verified the archived SMTP2GO device-login message now screens eligible and imported it with remote-original comparison and acknowledgment. No verification link was followed or exposed.
+
+### Installed-client subject audit: 2026-10-27
+
+- Confirmed /usr/local/bin/mailbridge imports the administrator-installed
+  /usr/local/share/mailbridge/mailbridge.py, which still has the duplicate
+  encoded-subject wrapper. Both mailbridge-c and integration source are fixed.
+- Offline capture of installed Client.deliver failed exact email-parser subject
+  round trips for ASCII, long and Unicode subjects (3/3). Applying the existing
+  one-line repair in memory passed all three, with no network or real sends.
+- Existing client/link tests (4) and repair shell syntax check passed. Read-only
+  repair check confirmed the exact expected old expression and candidate hashes.
+- Administrator apply remains required: sudo bash
+  /home/maildev/projects/mailbridge-integration/scripts/fix-installed-subject.sh
+  followed by the same command with --check. Existing sessions must exit/reopen;
+  direct Windows Python users must also update their local mailbridge.py.
+- No installed files changed, no messages sent, no sudo access gained. This is
+  separate from SMTP2GO's unresolved Processed-only delivery investigation.
+
+### SMTP2GO support diagnosis: 2026-10-27
+
+- Ticket #415233 confirms double encoding prevented SMTP2GO processing; the
+  recipient providers were not identified as the cause. See the October 26
+  investigation report update for reply archive IDs and required follow-up.
+
+Subsequent live check on October 27: installed repair reports already corrected.
+Actual installed-client offline ASCII, long and Unicode subject round trips
+all pass. Administrator update is now observed applied; reopening existing
+client sessions and final external delivery verification remain pending.
+
+### Development integration and migration rehearsal: 2026-10-27
+
+- Confirmed PRs #15 (pagination) and #16 (read-only terminal client) merged into
+  main. PR #17 remains the separate Internet-mailbox/subject-fix integration.
+- Published PR #18: https://github.com/ShizukoFujiki/MAGURO-045/pull/18
+  Commit fad7f5344fa3a4b285d4080cd2bab0b6bb6d7c9c records the tested multiple-DKIM
+  correction on current main, without private incident messages or credentials.
+- Published PR #19: https://github.com/ShizukoFujiki/MAGURO-045/pull/19
+  Commit 0e1791155ced43691fef6bbe5fd9c5abf6798479 adds synthetic inventory/replay
+  and paired stopped-service mailbox/journal restore. Real Dovecot checks passed
+  exact MIME, account isolation, unread state, lost-acceptance recovery and
+  duplicate-free replay; held/local/unresolved records stayed excluded.
+- Full make test passed separately for both PR branches. The migration branch's
+  make test-migration-rehearsal, Python compilation and whitespace checks passed.
+- Remaining: real reviewed migration manifest, local-message export/historical
+  date handling, production restore, verified raw ingress acknowledgment and
+  single-writer ownership, credential lifecycle and final client/deployment gates.
+  No live migration or public listener change was performed.
+
+### Offline migration manifest published: 2026-10-27
+
+- PR #20: https://github.com/ShizukoFujiki/MAGURO-045/pull/20
+  Commit e91d67d5367f1a392c1ef31aa16fe4537640bc40 adds a private, offline candidate
+  builder/verifier with explicit one-to-one account mappings, exact archived
+  envelope senders, stable source/recipient identity, full-input fingerprints
+  and complete selection/exclusion accounting. Candidates never authorize mail.
+- Full make test passed with the initial ten manifest cases; all twelve final
+  cases passed after additional cumulative-budget and no-exclusion exit tests.
+  Python compilation and git diff --check passed. Tests use synthetic inputs.
+- Docs: projects/mailbridge-manifest/docs/MAILBOX_MIGRATION_MANIFEST.md. No real
+  backup scan, credential access, live mail move, send or service change occurred.
+- Next: integrate reviewed candidate evidence into the disposable rehearsal,
+  define historical placement/local-message export, then implement canonical
+  ingress acknowledgment and single-writer ownership before live cutover.
+
+### Verified candidate connected to replay: 2026-10-28
+
+- Updated existing PR #19 rather than opening a separate dependent PR:
+  https://github.com/ShizukoFujiki/MAGURO-045/pull/19
+  Reviewed/tested head: 68bc00319ed68643a5b29c9878b730d1892c2f85, including merged
+  main/PR #20. PR #19 remains open; no production rollout is implied.
+- Rehearsal saves a private candidate, reloads/recomputes evidence, verifies all
+  exact fixture originals before LMTP, and rechecks the candidate before replay
+  after restore. Source namespace now matches archive-sha256 plus recipient;
+  LMTP preserves the archived envelope sender, distinct from visible From.
+- Full make test passed (eight rehearsal and twelve manifest tests), plus the
+  real make test-migration-rehearsal C API/terminal/TLS and paired restore flow.
+  Altered recipients/exclusions, recomputed forged checksums and stale backups
+  are rejected before LMTP/IMAP/checkpoint connections. Compilation/whitespace
+  checks passed. Candidate remains non-authorizing outside the exact fixture.
+- No team reply newer than the prior notification cutoff was found in maildev's
+  inbox at task start. No real mail/backup, ingress owner, public listener or live
+  service was changed. Historical placement/local exports, real backup review,
+  production restore and canonical single-writer ingress acknowledgment remain.
+
+### Historical date preservation pilot published: 2026-10-29
+
+- PR #21: https://github.com/ShizukoFujiki/MAGURO-045/pull/21
+  Tested commit: 95e76576c019044a3a6b3f9f18483ce1ce768ce7.
+- Proposed archive policy: explicit gateway receivedAt in UTC/whole seconds,
+  INBOX/unread placement, no silent fallback to sender Date or legacy import time.
+  Original MIME and Date headers remain unchanged. Missing time requires review.
+- Opt-in journaled APPEND binds method/date/folder to the source/recipient pair.
+  Fresh acceptance requires exact MIME and INTERNALDATE read-only evidence;
+  lost replies/wrong dates stay uncertain and cannot trigger automatic replay.
+  Date-aware recovery accepts legitimate folder moves and preserves unread state.
+- Full make test and make test-history-pilot passed: thirteen historical cases,
+  legacy LMTP/reconciliation regressions and real verified-TLS Dovecot checks for
+  original HTML/two attachments, isolation, lost replies and duplicate-free replay.
+  Final targeted tests, compilation and whitespace checks passed.
+- No production journal/schema, real mail, service or ingress changed. PR #21 is
+  separate from open PR #19. Manifest placement approval, date-aware restore
+  integration, local-message/reply exports and single-writer cutover remain.
+  Policy, commands and limitations: docs/HISTORICAL_MAIL_PLACEMENT.md in the
+  mailbridge-history review checkout.
+
+### Proton Spam placement investigation: 2026-10-29
+
+- Checked October 29 source MIME/subject, local queue/relay TLS configuration,
+  published DMARC, actual SMTP2GO DKIM selector and custom return-path SPF.
+  Other recent Cloudflare-received domain sends passed SPF/DKIM/DMARC, but this
+  does not establish Proton's verdict for the morning report.
+- No proven sending configuration defect or spam root cause was found. Receiver
+  headers for the exact report remain required. Prepared a private header file
+  and an offline, body-omitting extractor; synthetic extraction check passed.
+- See mailbridge-c/docs/DELIVERABILITY_2026-10-29.md for evidence and next steps.
+  No DNS/service/filter change, third-party upload, support message or test send.

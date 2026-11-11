@@ -43,8 +43,19 @@ try {
     if ($port -lt 1024 -or $port -gt 65535) { throw 'Invalid local port.' }
     $config | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath $configPath
     if ($ResetToken -or -not (Test-Path -LiteralPath $tokenPath)) {
-        Write-Host 'On Ubuntu, run: bash start-mailbridge.sh --show-token'
-        $secureToken = Read-Host 'Paste that Mailbridge token (hidden)' -AsSecureString
+        Write-Host 'Retrieving your saved Mailbridge credential over SSH. Enter your SSH password if prompted.'
+        # SSH starts in the login user's home; the local-access installer creates
+        # this owner-only copy. Capture stdout so the token is never displayed.
+        $retrievedToken = & ssh '-T' $config.ssh 'cat' '.mailbridge/shared.token'
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Cannot retrieve your saved credential. Ask the administrator to rerun install-local-access.sh for your SSH account.'
+        }
+        $retrievedToken = ($retrievedToken -join "`n").Trim()
+        if ($retrievedToken -notmatch '^[\x21-\x7e]{32,256}$') {
+            throw 'SSH returned an invalid credential; no token was saved.'
+        }
+        $secureToken = ConvertTo-SecureString -String $retrievedToken -AsPlainText -Force
+        $retrievedToken = $null
     } else {
         $secureToken = Import-Clixml -LiteralPath $tokenPath
     }
@@ -74,10 +85,11 @@ try {
     $env:MAILBRIDGE_TOKEN = $plainToken
     # Client uses localhost directly, bypasses proxies, and refuses redirects.
     & $python @pythonArgs $client '--config' $configPath health
-    if ($LASTEXITCODE -ne 0) { throw 'Health check failed. For HTTP 401, run with -ResetToken and use the saved Ubuntu token.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Health check failed. For HTTP 401, run with -ResetToken to retrieve the current Ubuntu token over SSH.' }
     # Windows DPAPI binds this encrypted secret to the current Windows user/machine.
     $secureToken | Export-Clixml -LiteralPath $tokenPath
     $plainToken = $null
+    $retrievedToken = $null
     Write-Host 'Opening inbox. Type quit to exit and close this launcher''s tunnel.'
     & $python @pythonArgs $client '--config' $configPath shell
     $exitCode = $LASTEXITCODE
@@ -87,6 +99,7 @@ try {
 } finally {
     $env:MAILBRIDGE_TOKEN = $oldToken
     $plainToken = $null
+    $retrievedToken = $null
     if ($null -ne $tunnel) {
         if (-not $tunnel.HasExited) { $tunnel.Kill(); $tunnel.WaitForExit() }
         $tunnel.Dispose()

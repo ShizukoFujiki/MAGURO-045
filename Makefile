@@ -10,7 +10,10 @@ test: build/mailbridge
 	python3 tests/launcher.py
 	python3 tests/kv_api.py
 	python3 tests/inbound_poll.py
+	python3 tests/inbound_status.py
+	python3 tests/review_inbound.py
 	python3 tests/local_access.py
+	python3 tests/client_links.py
 clean:
 	rm -rf build
 .PHONY: all test clean

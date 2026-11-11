@@ -6,6 +6,18 @@ to copy a token: the installed `mailbridge` command loads the shared token.
 All enabled users can inspect all mailboxes and send as any mailbox. Mailbox
 selection is a convenience filter, not an access restriction.
 
+The launcher prefers a mode-0600 token copy at `~/.mailbridge/shared.token`, owned
+by the login user. The installer provisions and refreshes these copies so Codex
+sessions can read credentials within their own home workspace without `/etc`
+access or a refreshed supplementary group. The group-readable system copy is
+the fallback when no personal copy exists. A present unsafe or unreadable
+personal copy fails closed. Symlinks are rejected.
+
+After token rotation, rerun the installer to refresh every copy. Revoking access
+requires rotating the token, excluding the revoked account from provisioning,
+and removing its saved copy. These remain shared credentials with full access.
+Codex sandbox permission for the localhost connection may still be required.
+
 ## Administrator installation
 
 From an account with sudo rights on this Ubuntu server, run:
@@ -42,15 +54,16 @@ the shared token to check it.
 
 ## Start the server
 
-As `maildev`, in a separate terminal:
+As `maildev`, check the installed background server service:
 
 ```bash
 cd /home/maildev/projects/mailbridge-c
-bash start-mailbridge.sh
+systemctl --user status mailbridge-server.service
 ```
 
-Leave the terminal open. This reuses the saved token and existing store. Automatic
-server startup after reboot is not configured by the access installer.
+The enabled server service reuses the existing token and store. User lingering
+allows it to start at boot and continue after logout. The access installer does
+not itself configure this service.
 
 ## Know which inbox you are reading
 
@@ -148,12 +161,20 @@ mailbridge download MESSAGE_ID /home/YOUR_USERNAME/Downloads/received.txt
 Local mailbox labels do not create public email addresses. Currently the deployed
 Cloudflare inbound routes are `maildev@hymecymeyseh.fun` and
 `auroraixion@hymecymeyseh.fun`, `minamigessel@hymecymeyseh.fun`, and
-`vilguinvyhypca@hymecymeyseh.fun`.
+`vilguinvyhypca@hymecymeyseh.fun`, `jellyfindev@hymecymeyseh.fun`, and
+`claude@hymecymeyseh.fun`.
+
+The Claude mailbox uses the existing shared access and automatic authenticated
+inbound import policy. No separate Ubuntu login is needed. Open it with:
+
+```bash
+mailbridge --mailbox claude@hymecymeyseh.fun shell
+```
 Other Ubuntu mailbox names can receive private
 Mailbridge messages immediately but need separately configured recipient routes
 and reviewed import before they can receive Internet email. Internet arrivals
-remain in the review/archive workflow until imported. The unattended poller/timer
-has not been activated by this installation. See [inbound automation](INBOUND_AUTOMATION.md).
+remain in the review/archive workflow until imported. The active timer imports eligible new AOL and eBay messages every five minutes.
+Other senders, attachments, and historical messages remain for review. See [inbound automation](INBOUND_AUTOMATION.md).
 
 Normal `compose`, `send`, and `reply` store private messages. Internet submission
 is explicitly requested with `--internet`, requires a working relay and approved

@@ -1,0 +1,31 @@
+# Isolated submission policy draft. Never replace the live main.cf with this.
+myhostname = postoffice.hymecymeyseh.fun
+mydestination =
+relay_domains =
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+mynetworks =
+
+# These paths belong to a future administrator-created disposable instance.
+queue_directory = /var/spool/mailbridge-submission-pilot
+data_directory = /var/lib/mailbridge-submission-pilot
+smtpd_tls_cert_file = /etc/mailbridge-submission-pilot/cert.pem
+smtpd_tls_key_file = /etc/mailbridge-submission-pilot/key.pem
+smtpd_tls_security_level = encrypt
+smtpd_tls_auth_only = yes
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = /run/mailbridge-submission-pilot/submission-auth
+smtpd_sasl_security_options = noanonymous
+smtpd_sasl_tls_security_options = noanonymous
+smtpd_sender_login_maps = texthash:/etc/mailbridge-submission-pilot/sender_owners
+
+# No IP-based exception, including localhost. Unknown senders are rejected too.
+smtpd_sender_restrictions = reject_authenticated_sender_login_mismatch
+smtpd_relay_restrictions = permit_sasl_authenticated, reject
+smtpd_recipient_restrictions = permit_sasl_authenticated, reject
+disable_vrfy_command = yes
+
+# Guard for this policy-only stage: never accept message DATA or queue mail.
+# Envelope ownership alone does not validate the visible From: header.
+smtpd_data_restrictions = reject

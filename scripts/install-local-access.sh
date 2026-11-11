@@ -16,6 +16,12 @@ install -m 0755 "$project_root/clients/local_mailbridge.py" /usr/local/bin/mailb
 install -m 0640 -o root -g mailbridge "$token_file" /etc/mailbridge/shared.token
 while IFS=: read -r username unused uid gid info user_home user_shell; do
   if (( uid >= 1000 && uid < 65534 )) && [[ $user_shell != */nologin && $user_shell != */false ]]; then
+    if [[ ! -d $user_home || -L $user_home || -L $user_home/.mailbridge || -L $user_home/.mailbridge/shared.token ]]; then
+      echo "Unsafe or missing home/token path for $username; refusing installation." >&2
+      exit 1
+    fi
+    install -d -m 0700 -o "$uid" -g "$gid" "$user_home/.mailbridge"
+    install -m 0600 -o "$uid" -g "$gid" "$token_file" "$user_home/.mailbridge/shared.token"
     usermod -a -G mailbridge "$username"
     printf 'Enabled shared Mailbridge access for %s\n' "$username"
   fi

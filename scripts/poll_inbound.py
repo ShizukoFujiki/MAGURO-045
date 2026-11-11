@@ -20,6 +20,41 @@ from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pendi
 from import_eml import ADDRESS, LIMIT, import_message, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
+CACHE_SECONDS = 3600
+
+
+def cache_policy(senders, not_before, return_path_domains, sender_policy):
+    """Invalidate decisions when either screening inputs or implementation change."""
+    policy = json.dumps([sorted(senders), not_before.isoformat(),
+                         return_path_domains or {}, sender_policy], sort_keys=True).encode()
+    code = b''.join((ROOT / 'scripts' / name).read_bytes() for name in (
+        'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py'))
+    return hashlib.sha256(policy + code).hexdigest()
+
+
+def cache_tag(path, digest, policy_key, metadata):
+    sidecars = []
+    for suffix in ('.ack.json', '.screen.json'):
+        sidecar = path.with_suffix(suffix)
+        try:
+            sidecars.append(hashlib.sha256(private_bytes(sidecar, 65536)).hexdigest())
+        except FileNotFoundError:
+            sidecars.append(None)
+    return hashlib.sha256(json.dumps([digest, policy_key, metadata, sidecars],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def cached_status(path, tag, now):
+    try:
+        record = json.loads(private_bytes(path, 4096))
+        age = (now - timestamp(record['checked_at'])).total_seconds()
+        if (record.get('version') == 1 and record.get('tag') == tag
+                and record.get('status') in ('processed', 'held')
+                and 0 <= age < CACHE_SECONDS):
+            return record['status']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def timestamp(value):
@@ -31,7 +66,7 @@ def timestamp(value):
     return result
 
 
-def screen(raw, metadata, senders, not_before):
+def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_policy='allowlist'):
     """Only for bytes fetched from our trusted Cloudflare archive, never arbitrary EML.
 
     Trust the gateway's unique mx.cloudflare.net result, not another hop's result.
@@ -49,8 +84,22 @@ def screen(raw, metadata, senders, not_before):
         if len(from_headers) != 1 or from_headers[0].defects or len(from_headers[0].addresses) != 1:
             return 'ambiguous-sender'
         sender = from_headers[0].addresses[0].addr_spec.lower()
-        if sender not in senders or metadata.get('envelopeFrom', '').lower() != sender:
+        envelope = metadata.get('envelopeFrom', '').lower()
+        if sender_policy not in ('allowlist', 'authenticated'):
+            return 'invalid-sender-policy'
+        if not ADDRESS.fullmatch(sender):
+            return 'ambiguous-sender'
+        if sender_policy == 'allowlist' and sender not in senders:
             return 'sender-not-allowed'
+        if sender_policy == 'authenticated' and not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope):
+            return 'invalid-envelope-sender'
+        if sender_policy == 'allowlist' and envelope != sender:
+            # Only exact, operator-configured return-path subdomains for this
+            # approved From address. SPF below must authenticate this full address.
+            domains = (return_path_domains or {}).get(sender, [])
+            if (not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope)
+                    or envelope.rsplit('@', 1)[1] not in domains):
+                return 'sender-not-allowed'
         # Cloudflare prepends its Received trace and Authentication-Results. Reject
         # duplicate gateway results, including injected lookalikes, rather than
         # searching for any passing result in a sender-controlled header chain.
@@ -77,15 +126,39 @@ def screen(raw, metadata, senders, not_before):
             clause = relevant[0]
             values = re.findall(rf'(?:^|\s){re.escape(prop)}\s*=\s*([^\s]+)', clause)
             return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
-        if not (passes('dkim', 'header.d', domain) and passes('dmarc', 'header.from', domain)
-                and passes('spf', 'smtp.mailfrom', sender)):
+        dkim = [c for c in clauses if re.match(r'dkim\s*=', c)]
+        dkim_ok = False
+        for clause in dkim:
+            ds = re.findall(r'(?:^|\s)header\.d\s*=\s*([^\s]+)', clause)
+            identities = re.findall(r'(?:^|\s)header\.i\s*=\s*([^\s]+)', clause)
+            # Multiple signatures are normal (RFC 8601 / RFC 6008). Keep each
+            # result separate: an unrelated relay signature cannot authenticate
+            # the From domain, nor supply identity to another result.
+            if (len(ds) > 1 or len(identities) > 1 or not (ds or identities)
+                    or (identities and identities[0].count('@') != 1)
+                    or (ds and identities and ds[0] != identities[0].rsplit('@', 1)[1])):
+                return 'authentication-not-passing-or-aligned'
+            if not re.match(r'dkim\s*=\s*pass(?:\s|$)', clause):
+                continue
+            # RFC 8601 permits header.i; Cloudflare currently reports that form.
+            # Reject duplicated or conflicting identities rather than picking one.
+            identity_ok = (len(identities) == 1 and identities[0].count('@') == 1
+                           and identities[0].rsplit('@', 1)[1] == domain)
+            dkim_ok = dkim_ok or ((ds == [domain] and (not identities or identity_ok))
+                                  or (not ds and identity_ok))
+        if not (dkim_ok and passes('dmarc', 'header.from', domain)
+                and passes('spf', 'smtp.mailfrom', envelope)):
             return 'authentication-not-passing-or-aligned'
         scores = message.get_all('X-CF-SpamH-Score', [])
-        if len(scores) != 1 or not re.fullmatch(r'[01]', str(scores[0]).strip()):
+        maximum_score = 2 if sender_policy == 'authenticated' else 1
+        if (len(scores) != 1 or not re.fullmatch(r'[0-9]', str(scores[0]).strip())
+                or int(str(scores[0]).strip()) > maximum_score):
             return 'spam-score-missing-or-needs-review'
         for part in message.walk():
             if part.get_filename() is not None or part.get_content_disposition() == 'attachment':
-                return 'attachment-review'
+                if sender_policy == 'allowlist':
+                    return 'attachment-review'
+                continue
             if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
                 return 'unsupported-content-review'
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
@@ -96,16 +169,19 @@ def screen(raw, metadata, senders, not_before):
         return 'malformed-message-or-metadata'
 
 
-def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100):
+def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
+              return_path_domains=None, sender_policy='allowlist', refresh=False):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0}
+    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
     try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Another inbound poll is already running') from None
-        fetch_pending(client, spool, limit)
+        listed = {}
+        fetch_pending(client, spool, limit, listed=listed)
+        policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy)
         for path in sorted(spool.glob('*.eml')):
             key = 'pending/' + path.name
             if not KEY.fullmatch(key):
@@ -113,6 +189,29 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
             try:
                 raw = private_bytes(path, MAX_RAW)
                 digest = hashlib.sha256(raw).hexdigest()
+                cache_path = path.with_suffix('.poll-cache.json')
+                now = datetime.now(timezone.utc)
+                tag = cache_tag(path, digest, policy_key, listed.get(key))
+                status = None if refresh or key not in listed else cached_status(cache_path, tag, now)
+                if status:
+                    # A cache hit only skips previously completed/held work. It
+                    # never grants permission to import a message.
+                    counts[status] += 1
+                    counts['cached'] += 1
+                    continue
+                # A failed explicit refresh must not leave a fresh old cache
+                # eligible to hide the error on the following normal poll.
+                cache_path.unlink(missing_ok=True)
+
+                def remember(status):
+                    # Missing local receipts still need recovery; don't cache
+                    # their absence (notably during read-only dry runs).
+                    if status == 'processed' and not path.with_suffix('.ack.json').exists():
+                        return
+                    save_receipt(cache_path, {'version': 1, 'status': status,
+                        'tag': cache_tag(path, digest, policy_key, listed.get(key)),
+                        'checked_at': datetime.now(timezone.utc).isoformat()})
+
                 receipt = read_receipt(client, key)
                 if receipt is not None:
                     if receipt['source_key'] != digest:
@@ -120,12 +219,14 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
                         acknowledge(client, path, receipt['message_id'], url, token)
+                    remember('processed')
                     counts['processed'] += 1
                     continue
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
                     acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
+                    remember('processed')
                     counts['processed'] += 1
                     continue
                 # Sidecars and list metadata are not authorization. Re-read from KV
@@ -133,11 +234,12 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 metadata = client.get_metadata(key)
                 if client.get_value(key) != raw:
                     raise ValueError('Local and cloud originals differ')
-                reason = screen(raw, metadata, senders, not_before)
+                reason = screen(raw, metadata, senders, not_before, return_path_domains, sender_policy)
                 decision = {'version': 1, 'source_key': digest, 'reason': reason,
                             'checked_at': datetime.now(timezone.utc).isoformat()}
                 save_receipt(path.with_suffix('.screen.json'), decision)
                 if reason != 'eligible':
+                    remember('held')
                     counts['held'] += 1
                     continue
                 counts['eligible'] += 1
@@ -157,8 +259,11 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
 def load_config(path):
     config = json.loads(private_bytes(path, 65536))
     senders = config.get('allowed_senders')
+    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated'):
+        raise ValueError('sender_policy must be allowlist or authenticated')
     if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
         raise ValueError('allowed_senders must be a list of lowercase email addresses')
+    validate_return_path_domains(config.get('return_path_domains', {}), senders)
     timestamp(config.get('not_before'))
     for name in ('cloudflare_account_id', 'kv_namespace_id'):
         if not re.fullmatch(r'[0-9a-f]{32}', config.get(name, '')):
@@ -169,6 +274,21 @@ def load_config(path):
     return config
 
 
+def validate_return_path_domains(mapping, senders):
+    if not isinstance(mapping, dict):
+        raise ValueError('return_path_domains must map approved senders to exact subdomains')
+    for sender, domains in mapping.items():
+        if sender not in senders or not isinstance(domains, list) or not domains:
+            raise ValueError('Return paths require an approved sender and nonempty domain list')
+        parent = sender.rsplit('@', 1)[1]
+        for domain in domains:
+            if (not isinstance(domain, str) or len(domain) > 253
+                    or not domain.endswith('.' + parent)
+                    or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+                           for label in domain.split('.'))):
+                raise ValueError('Return paths must be exact lowercase subdomains of the sender domain')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=ROOT / '.runtime/inbound.json')
@@ -176,6 +296,8 @@ def main():
     parser.add_argument('--url', default='http://127.0.0.1:8787')
     parser.add_argument('--dry-run', action='store_true', help='Fetch and save screening decisions, without importing or acknowledging')
     parser.add_argument('--check-config', action='store_true')
+    parser.add_argument('--refresh', action='store_true',
+                        help='Bypass the one-hour completed/held cache and revalidate remotely')
     args = parser.parse_args()
     os.umask(0o077)
     config = load_config(args.config)
@@ -188,7 +310,9 @@ def main():
         return
     client = CloudflareKV(cloud_token, config['cloudflare_account_id'], config['kv_namespace_id'])
     result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
-                       args.url, token, dry_run=args.dry_run)
+                       args.url, token, dry_run=args.dry_run,
+                       return_path_domains=config.get('return_path_domains', {}),
+                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh)
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)

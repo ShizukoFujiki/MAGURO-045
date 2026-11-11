@@ -6,6 +6,7 @@ claim to authenticate the sender or screen spam/malware.
 """
 import argparse
 import hashlib
+from html.parser import HTMLParser
 from email import policy
 from email.header import decode_header, make_header
 from email.parser import BytesParser
@@ -24,6 +25,12 @@ ALLOWED_RECIPIENTS = {
     'maildev@hymecymeyseh.fun',
     'minamigessel@hymecymeyseh.fun',
     'vilguinvyhypca@hymecymeyseh.fun',
+    'jellyfindev@hymecymeyseh.fun',
+    'claude@hymecymeyseh.fun',
+    'mediaspacedev@hymecymeyseh.fun',
+    'devops@hymecymeyseh.fun',
+    'seodev@hymecymeyseh.fun',
+    'winscpuser@hymecymeyseh.fun',
     # Retain support for archived messages addressed to the former mailbox.
     'codex@hymecymeyseh.fun',
     'auroraixion@hymecymeyseh.fun',
@@ -32,6 +39,51 @@ ALLOWED_RECIPIENTS = {
 
 def decode(value):
     return str(make_header(decode_header(value or '')))
+
+
+class HTMLText(HTMLParser):
+    """Extract inert text without loading links, images, styles or scripts."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = 0
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style', 'head', 'template'):
+            self.hidden += 1
+        if not self.hidden and tag in ('br', 'p', 'div', 'tr', 'li', 'h1', 'h2', 'h3'):
+            self.parts.append('\n')
+        if not self.hidden and tag == 'a':
+            href = dict(attrs).get('href') or ''
+            # Keep links as inert text, including sign-in token fragments.
+            href = href.strip()
+            try:
+                parsed = urllib.parse.urlsplit(href)
+                allowed = (parsed.scheme.lower() in ('http', 'https') and bool(parsed.netloc)
+                           and not any(c.isspace() or ord(c) < 32 for c in href))
+            except ValueError:
+                allowed = False
+            self.links.append(href if allowed else '')
+
+    def handle_endtag(self, tag):
+        if not self.hidden and tag == 'a' and self.links:
+            href = self.links.pop()
+            if href:
+                self.parts.append(' <' + href + '> ')
+        if tag in ('script', 'style', 'head', 'template'):
+            self.hidden = max(0, self.hidden - 1)
+        elif not self.hidden and tag in ('p', 'div', 'tr', 'li', 'h1', 'h2', 'h3'):
+            self.parts.append('\n')
+        elif not self.hidden and tag in ('td', 'th'):
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(re.sub(r'\s+', ' ', data))
+
+    def text(self):
+        return '\n'.join(line.strip() for line in ''.join(self.parts).splitlines() if line.strip())
 
 
 def parse_eml(raw, recipient):
@@ -50,6 +102,7 @@ def parse_eml(raw, recipient):
         subject = subject.encode('utf-8')[:330].decode('utf-8', errors='ignore')
 
     plain = []
+    html = []
     attachments = []
     for part in message.walk():
         if part.is_multipart():
@@ -59,15 +112,22 @@ def parse_eml(raw, recipient):
         if filename is not None or part.get_content_disposition() == 'attachment':
             payload = part.get_payload(decode=True) or b''
             attachments.append((decode(filename or 'attachment'), payload))
-        elif content_type == 'text/plain' and part.get_content_disposition() != 'attachment':
+        elif content_type in ('text/plain', 'text/html') and part.get_content_disposition() != 'attachment':
             try:
                 value = part.get_content()
             except (LookupError, UnicodeError):
                 value = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
-            plain.append(str(value))
+            (plain if content_type == 'text/plain' else html).append(str(value))
     if len(attachments) > 1:
         raise ValueError('Mailbridge currently supports one attachment; message left unimported')
     body = '\n'.join(plain).encode('utf-8')
+    if not body.strip() and html:
+        reader = HTMLText()
+        reader.feed('\n'.join(html))
+        reader.close()
+        body = reader.text().encode('utf-8')
+    if not body.strip():
+        raise ValueError('Message has no readable text body; left unimported')
     if len(body) > LIMIT:
         raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')
     filename, attachment = attachments[0] if attachments else ('', None)
