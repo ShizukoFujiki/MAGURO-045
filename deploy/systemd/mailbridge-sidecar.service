@@ -1,0 +1,14 @@
+[Unit]
+Description=Mailbridge side-by-side pilot API
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-sidecar
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-sidecar/scripts/start_server.py --port 8788
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target
