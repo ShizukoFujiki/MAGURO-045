@@ -33,8 +33,27 @@ working IMAP/SMTP, phone access, or a production-ready replacement. The next
 engineering milestone is to connect the pilot API and Dovecot to one disposable
 canonical mailbox, then add an isolated authenticated SMTP submission path.
 
+## Dovecot protocol sidecar
+
+- A separate user-level `mailbridge-dovecot-sidecar.service` is now running
+  rootless on `127.0.0.1:19993` (IMAPS) and `127.0.0.1:2024` (LMTP). It uses
+  its own `.runtime/dovecot-sidecar` Maildirs, password files and temporary
+  self-signed certificate. These credentials and certificate are only for the
+  disposable pilot.
+- One synthetic HTML message with two attachments was accepted by LMTP. The
+  TLS-verified IMAP session rejected an incorrect password, accepted the pilot
+  account, fetched the message with the original MIME bytes intact, and created
+  a test folder.
+- The IMAP read-flag check used an over-escaped `\\Seen` value and failed at
+  that step. A follow-up check was interrupted before returning, so persistent
+  read-state and cross-account inbox separation are not yet verified.
+- This Dovecot test store is still separate from the pilot C API's empty
+  `data/`; SMTP submission is not configured. No real mail or public listener
+  was involved.
+
 To stop the pilot without affecting the existing service:
 
 ```sh
 systemctl --user disable --now mailbridge-sidecar.service
+systemctl --user disable --now mailbridge-dovecot-sidecar.service
 ```

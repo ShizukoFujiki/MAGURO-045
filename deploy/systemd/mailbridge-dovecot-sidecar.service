@@ -1,0 +1,14 @@
+[Unit]
+Description=Mailbridge disposable Dovecot IMAP/LMTP sidecar
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-sidecar
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-sidecar/scripts/dovecot_sidecar.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target
