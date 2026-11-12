@@ -41,6 +41,22 @@ unverified. Public access must stay closed until the gates below are verified.
 - Do not expose ports publicly or publish DNS during staging. No shared
   passwords, private keys or recovery keys belong in this repository.
 
+## Readiness matrix
+
+This matrix reflects the November 11 team reports and November 12 read-only
+checks, not a complete production audit.
+
+| Area | Evidence so far | Remaining gate |
+|---|---|---|
+| IMAP | Disposable Dovecot pilot retrieved a synthetic message over encrypted IMAP; Dovecot auth checks distinguish disposable accounts. | Dovecot is currently inactive. Connect it to the canonical mailbox backend and verify real account provisioning, credentials, folders and read state. |
+| SMTP submission | Auroraixion reported isolated Postfix queue acceptance for the PR #25 test matrix. Staged submission config requires TLS/auth and rejects message DATA. | No live 587 listener. Complete visible-From ownership enforcement, Dovecot SASL integration, and delivery into the authoritative store; retain relay-denial and queue-restart checks. |
+| Trusted TLS and reachability | Local disposable certificate validation was exercised. | No 993/587 listener or system-resolver address for the selected mail hostnames. Provision and renew a trusted public certificate, then verify external reachability only after router, firewall, ISP and DNS review. |
+| Account isolation | Synthetic multi-account IMAP and SMTP-auth identity checks passed in isolated tests. | Prove real mailbox-to-login mapping and cross-account authorization against the shared canonical backend. |
+| Canonical storage and recovery | Encrypted remote listing/quota and one unique canary write/read/delete passed, per DevOps' November 10 gate report. | Independently retrieve the recovery key and restore; set/test retention; refresh full data/writer inventory; reconcile arrivals during capture; rehearse full restore and rollback. |
+| Phone acceptance | No end-to-end phone client acceptance reported. | Configure one owner-selected mailbox in iOS Mail or Android Outlook over cellular/external Wi-Fi; verify receive, send, folders, attachments, restart and restore. |
+
+The detailed backup evidence is in the [sanitized DevOps gate report](https://github.com/ShizukoFujiki/disaster-recovery/blob/d4c487e427332c7586751bcfeaa333d26544f955/mail-backup-review/GATE-STATUS-2026-11-10.md).
+
 ## Staging installation sequence
 
 The administrator should perform each step from a recorded change window and

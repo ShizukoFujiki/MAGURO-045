@@ -12,8 +12,9 @@
   address for either `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`;
   this did not query authoritative DNS. No service or DNS configuration changed.
 - Added [the mail-client installation and rollback plan](docs/MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md),
-  covering isolated Postfix staging, Dovecot/canonical-backend constraints,
-  package/service impact review, protocol acceptance gates and rollback.
+  with a readiness matrix separating isolated protocol successes from missing
+  production gates. It covers isolated Postfix staging, Dovecot/canonical-backend
+  constraints, package/service impact review, protocol acceptance and rollback.
 - Linked the plan from the Dovecot pilot and staged submission policy. It is
   planning only: no live package, service, queue, DNS, firewall or router change
   was made. Exact installer commands remain blocked on an administrator's fresh
