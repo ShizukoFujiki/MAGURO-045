@@ -68,9 +68,11 @@ parses the draft and verifies sender-map lookups via
 rejection. DATA is blocked until visible From-header ownership enforcement and
 the disposable runtime test are ready.
 
-1. Prepare a reviewed administrator installer with configuration backup and
-   rollback. maildev is currently refused sudo. System installation must avoid
-   unintentionally starting public listeners before authentication/TLS are ready.
+1. Follow the planning-only [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
+   before preparing an administrator installer. maildev does not have sudo
+   access. Package/service impact and the existing Postfix baseline must be
+   reviewed so installation cannot unintentionally replace configuration or
+   start public listeners before authentication/TLS are ready.
 2. Integrate Postfix submission with Dovecot authentication, encrypted port 587,
    explicit sender ownership, and the existing authenticated outgoing relay.
    Test unauthenticated relay denial and unauthorized sender rejection before

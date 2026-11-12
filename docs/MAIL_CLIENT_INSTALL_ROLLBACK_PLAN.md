@@ -1,0 +1,152 @@
+# Mail-client service installation and rollback plan
+
+Status: planning only. No live service, package, firewall, router or DNS changes
+are authorized by this document. An administrator must review the concrete
+commands, paths and recovery procedure before any installation or cutover.
+
+## Goal and present boundary
+
+The goal is one user mailbox that works with ordinary IMAP/SMTP clients over
+trusted TLS. The intended client endpoints are IMAPS on TCP 993 and SMTP
+submission on TCP 587. The public hostname selected so far is
+`postoffice.hymecymeyseh.fun`; confirm this with the owner before publishing it.
+
+As reported in Auroraixion's November 11 checkpoint, no A/AAAA records or
+993/587 listeners were present, Dovecot was inactive, router IPv6 had not been
+checked, and ISP address stability was unknown. Those reports are not a fresh
+host audit. Public access must stay closed until the gates below are verified.
+
+## Architecture constraints
+
+- Preserve the current Postfix instance and its port 25 inbound/routing path.
+  Never replace `/etc/postfix/main.cf` with `deploy/postfix-pilot/main.cf`.
+- Test any SMTP listener as a separate Postfix instance with its own
+  configuration, queue, data and log identity. Postfix documents secondary
+  instances as separate configuration, queue and data directories; however,
+  they share the installed Postfix binaries and some system paths. The
+  administrator must verify the host package's instance support and service
+  integration before using it.
+- Keep the staging listener bound to loopback and a high port. Keep the staged
+  DATA rejection guard until visible `From:` ownership enforcement and safe
+  delivery to the authoritative mailbox store are implemented and accepted.
+- Dovecot must expose the same canonical mailbox data used by Mailbridge. The
+  current temporary Maildir pilot is disposable and is not the live mailbox
+  backend. Do not create a second divergent mailbox view.
+- Use an individual credential per mailbox; require TLS before SMTP AUTH; reject
+  unauthenticated relay, invalid credentials, unknown senders and cross-account
+  sender use. Validate the visible MIME `From:` separately from SMTP `MAIL FROM`.
+- Do not expose ports publicly or publish DNS during staging. No shared
+  passwords, private keys or recovery keys belong in this repository.
+
+## Staging installation sequence
+
+The administrator should perform each step from a recorded change window and
+stop at the first failed gate.
+
+1. **Read-only baseline:** record package versions, enabled and active units,
+   Postfix instance list and configuration hashes, listener addresses, queues,
+   mailbox storage paths/writers, firewall policy, DNS answers and router WAN
+   state. Save the output in a private, access-controlled change record. Redact
+   credentials and message contents.
+2. **Recovery point:** confirm a current server image and an independent
+   encrypted mail backup. Prove the recovery key is stored separately. Before
+   touching mail data, rehearse restoring a copy to an isolated path and
+   reconciling messages that arrive during the capture. A successful remote
+   canary alone does not pass this gate.
+3. **Package and service impact review:** inspect package maintainer scripts and
+   service activation behavior for the exact OS packages. Existing Postfix is
+   active, so do not install or upgrade packages until the administrator has a
+   tested method to prevent unintended restart or configuration replacement.
+   Record exact package versions and a plan to restore the prior package set.
+4. **Private staging layout:** create dedicated config, queue, data, runtime,
+   certificate and log paths owned by the service identities with least
+   privilege. Do not reuse the active Postfix queue or the temporary Dovecot
+   pilot socket. Bind SMTP only to `127.0.0.1:1587`; use a temporary trusted test
+   certificate matching the staging name and validate it without disabling
+   certificate checks.
+5. **Static validation:** run `python3 tests/submission_config.py`; review the
+   rendered configuration and service definitions. This check parses the
+   staged Postfix files and sender map but does not start a daemon or prove
+   protocol behavior.
+6. **Isolated runtime acceptance:** use disposable accounts and synthetic
+   messages. Verify the actual TLS chain and hostname, no SMTP AUTH before TLS,
+   valid and invalid credentials, recipient authorization, relay denial,
+   sender-map ownership, visible-header ownership, MIME/attachment integrity,
+   capture into an isolated sink, queue IDs, restart recovery, and filter outage
+   failure behavior. Confirm the existing primary Postfix instance and its
+   queue remain unchanged throughout. Do not send to external recipients from
+   the staging instance.
+7. **Review gate:** an administrator and a second reviewer compare baseline to
+   post-test state, inspect permissions and logs, and sign off the rollback
+   drill. If shared mailbox delivery or the C API still uses another store, stop
+   here; the client pilot is not end-to-end.
+
+## Future production prerequisites
+
+Staging success does not authorize production. Before public service, require
+all of the following:
+
+- A canonical mailbox backend shared by Dovecot, Mailbridge's C service, and
+  local/Internet delivery, with durable delivery acknowledgement, stable source
+  identity, retries and arrival reconciliation.
+- A successful isolated full-mail restore using the independently stored key,
+  a defined and tested retention policy, a complete live path/writer inventory,
+  and a rehearsed rollback.
+- A user-approved hostname; working A or AAAA records; a trusted renewable
+  certificate; verified ISP/WAN reachability; and a reviewed, narrow firewall
+  and router policy for TCP 993/587. MX routing remains a separate decision.
+- Account provisioning, credential recovery and revocation procedures, abuse
+  controls, monitoring, disk/queue limits, alerting and a tested incident path.
+- A real external-network desktop and phone acceptance for the selected
+  mailbox, including inbound delivery, authenticated submission, sent-folder
+  behavior, folders, HTML, multiple attachments, restart/reboot and recovery.
+- Explicit owner approval of the change plan and change window.
+
+## Rollback procedure
+
+Until public cutover is separately approved, rollback is limited to the isolated
+staging instance:
+
+1. Stop and disable only the named pilot service and secondary Postfix instance.
+   Do not stop, flush, delete or modify the primary Postfix queue.
+2. Confirm the pilot ports are closed, the staging processes are gone, and the
+   primary instance's prior listeners, active state, configuration hash and
+   queue counts match the recorded baseline.
+3. Preserve the pilot queue and logs under restricted permissions for review;
+   do not silently discard accepted test messages. Reconcile any message IDs
+   against the isolated capture sink.
+4. Restore only files changed by the approved change record. Verify hashes and
+   ownership, then repeat the read-only baseline comparison.
+5. If a future production cutover has been approved, its separate rollback must
+   first stop new client submissions, retain queued/in-flight messages, disable
+   only the new 993/587 exposure, restore the previous DNS/firewall/service
+   state, and reconcile every message accepted during the window. Never delete
+   mailbox data as part of rollback.
+
+Any mismatch in queues, message counts, configuration, ownership or service
+state is a stop condition: keep the pilot isolated and have the administrator
+reconcile it before resuming.
+
+## Ownership and open evidence
+
+- **DevOps:** fresh read-only DNS/listener/firewall/WAN/IPv6 checks; package and
+  service impact review; independent-key restore; retention; source/writer
+  inventory; arrival reconciliation; isolated restore/rollback rehearsal.
+- **Maildev:** review and refine the staged protocol policy, document the shared
+  canonical-backend requirements, and prepare test evidence. No live admin
+  operation is performed by this role.
+- **Owner:** confirm hostname, public-access intent, test mailbox, and explicit
+  approval before any public cutover.
+
+The exact commands for package/service provisioning are intentionally not
+listed as ready-to-run: the host is missing verified recovery gates, and
+package post-install behavior plus the active Postfix configuration must be
+reviewed against a fresh baseline first.
+
+## References
+
+- [Postfix: Managing multiple instances](https://www.postfix.org/MULTI_INSTANCE_README.html)
+- [Postfix `postmulti(1)` manual](https://www.postfix.org/postmulti.1.html)
+- [Mail-client support proposal](MAIL_CLIENT_SUPPORT_PROPOSAL.md)
+- [Staged Postfix submission policy](../deploy/postfix-pilot/README.md)
+- [Dovecot local pilot](DOVECOT_PILOT.md)

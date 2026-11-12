@@ -1,5 +1,22 @@
 # Project progress
 
+### Mail-client installation and rollback planning: 2026-11-12
+
+- Reviewed the latest DevOps and Auroraixion email checkpoints. Auroraixion
+  reports the encrypted remote canary passed; independent-key restore, retention,
+  complete live-mail path/writer inventory, arrival reconciliation and full
+  restore/rollback rehearsal remain unverified. Phone reachability prerequisites
+  are also incomplete. These are team-reported findings, not a fresh host audit.
+- Added [the mail-client installation and rollback plan](docs/MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md),
+  covering isolated Postfix staging, Dovecot/canonical-backend constraints,
+  package/service impact review, protocol acceptance gates and rollback.
+- Linked the plan from the Dovecot pilot and staged submission policy. It is
+  planning only: no live package, service, queue, DNS, firewall or router change
+  was made. Exact installer commands remain blocked on an administrator's fresh
+  baseline and service/package review.
+- No tests were run. `git diff --check` passed. Changes are local and have not
+  been pushed or deployed.
+
 ### Delivery investigation and SMTP2GO screening fix: 2026-10-26
 
 - Documented Postfix-to-SMTP2GO acceptance for the AOL/Proton tests; final

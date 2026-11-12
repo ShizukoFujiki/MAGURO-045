@@ -3,6 +3,9 @@
 This is a policy draft for a disposable Postfix instance, not an installer.
 Do not copy it over `/etc/postfix` or start it against the live queue. It has
 no relay credentials and does not change the existing outbound service.
+Any future service installation must follow the planning-only
+[installation and rollback plan](../../docs/MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
+and receive separate administrator and owner approval.
 
 The only configured TCP listener is `127.0.0.1:1587`. STARTTLS is required;
 Dovecot supplies SASL authentication. Both relay and recipient restrictions
