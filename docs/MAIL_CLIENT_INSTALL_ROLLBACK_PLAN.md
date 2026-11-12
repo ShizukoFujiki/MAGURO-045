@@ -19,6 +19,38 @@ addresses for `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`; this was
 not an authoritative DNS query. Router IPv6 and ISP address stability remain
 unverified. Public access must stay closed until the gates below are verified.
 
+## Preferred rollout: side-by-side on the intended server
+
+Run a new Mailbridge server instance on the same physical host, beside the
+current service. Keep its checkout, token, config, mailbox data, Dovecot state,
+Postfix queue and logs separate. Use a distinct loopback HTTP port for its C API
+and loopback-only IMAP/SMTP staging ports selected after checking availability.
+Keep the current Mailbridge API on `127.0.0.1:8787` and the primary Postfix
+instance on its existing configuration and queue. Do not point the current
+inbound importer or real user clients at the pilot.
+
+First exercise the new instance with disposable accounts and synthetic mail.
+Demonstrate incoming delivery, IMAP reading and flags, authenticated SMTP
+submission, Sent behavior, attachment fidelity, account isolation, restart and
+failure recovery. The pilot must use one canonical mailbox store for its own
+IMAP and API operations. This verifies the new stack without moving or changing
+current mail. Public client access still requires its own network/TLS approval.
+
+Only after the pilot passes should a separately reviewed import copy the
+existing store into the new instance. Reconcile counts, account ownership,
+message content and attachments before directing one real mailbox to it. Keep
+the original store intact and read-only through a one-mailbox cutover window so
+rollback can direct the client back to the old service without deleting data.
+The current local data directory is modest in size, but a content-aware import
+and reconciliation is still required.
+
+Same-host staging still needs administrator review: package installation or
+service integration can affect the active Postfix/Dovecot configuration, and
+the extra processes consume the same disk and memory. Postfix supports separate
+instances with distinct configuration, queue and data directories, but shares
+installed binaries and some system paths; the host package's service behavior
+must be checked before creating one.
+
 ## Architecture constraints
 
 - Preserve the current Postfix instance and its port 25 inbound/routing path.

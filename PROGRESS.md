@@ -15,6 +15,11 @@
   with a readiness matrix separating isolated protocol successes from missing
   production gates. It covers isolated Postfix staging, Dovecot/canonical-backend
   constraints, package/service impact review, protocol acceptance and rollback.
+- Owner prefers a new side-by-side Mailbridge instance on the intended server,
+  validated with synthetic mail before importing the existing store. The local
+  data-directory metadata inventory counted 490 message folders, 60 attachments
+  and about 35 MB; message contents were not read. The plan now reflects this
+  lower-risk rollout. No import or service changes have been made.
 - Linked the plan from the Dovecot pilot and staged submission policy. It is
   planning only: no live package, service, queue, DNS, firewall or router change
   was made. Exact installer commands remain blocked on an administrator's fresh
