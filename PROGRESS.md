@@ -7,6 +7,10 @@
   complete live-mail path/writer inventory, arrival reconciliation and full
   restore/rollback rehearsal remain unverified. Phone reachability prerequisites
   are also incomplete. These are team-reported findings, not a fresh host audit.
+- A separate read-only host check on November 12 found Postfix active, Dovecot
+  inactive, and no TCP 993/587 listeners. The system resolver returned no
+  address for either `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`;
+  this did not query authoritative DNS. No service or DNS configuration changed.
 - Added [the mail-client installation and rollback plan](docs/MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md),
   covering isolated Postfix staging, Dovecot/canonical-backend constraints,
   package/service impact review, protocol acceptance gates and rollback.

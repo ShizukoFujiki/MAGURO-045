@@ -11,10 +11,13 @@ trusted TLS. The intended client endpoints are IMAPS on TCP 993 and SMTP
 submission on TCP 587. The public hostname selected so far is
 `postoffice.hymecymeyseh.fun`; confirm this with the owner before publishing it.
 
-As reported in Auroraixion's November 11 checkpoint, no A/AAAA records or
-993/587 listeners were present, Dovecot was inactive, router IPv6 had not been
-checked, and ISP address stability was unknown. Those reports are not a fresh
-host audit. Public access must stay closed until the gates below are verified.
+Auroraixion's November 11 checkpoint reported no A/AAAA records or 993/587
+listeners, Dovecot inactive, router IPv6 unchecked, and ISP address stability
+unknown. A fresh read-only host check on November 12 confirmed Postfix active,
+Dovecot inactive, and no 993/587 listeners. The system resolver returned no
+addresses for `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`; this was
+not an authoritative DNS query. Router IPv6 and ISP address stability remain
+unverified. Public access must stay closed until the gates below are verified.
 
 ## Architecture constraints
 
