@@ -57,6 +57,24 @@ def valid_address(value):
     return value
 
 
+def tunnel_command(config):
+    dest = config.get('ssh', '')
+    if not dest or dest.startswith('-') or any(c.isspace() for c in dest):
+        raise ValueError('Set a valid ssh destination in the configuration')
+    parsed = urllib.parse.urlsplit(config['url'].rstrip('/'))
+    if (parsed.scheme != 'http' or parsed.hostname != '127.0.0.1' or parsed.username or
+            parsed.password or parsed.path or parsed.query or parsed.fragment):
+        raise ValueError('Use http://127.0.0.1:PORT through your SSH tunnel')
+    local_port = parsed.port or 80
+    if not 1024 <= local_port <= 65535:
+        raise ValueError('Local tunnel port must be between 1024 and 65535')
+    remote_port = config.get('server_port', 8787)
+    if type(remote_port) is not int or not 1024 <= remote_port <= 65535:
+        raise ValueError('Server port must be between 1024 and 65535')
+    return ['ssh', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30',
+            '-N', '-L', f'127.0.0.1:{local_port}:127.0.0.1:{remote_port}', dest]
+
+
 class Client:
     def __init__(self, config, token):
         self.config = config
@@ -236,7 +254,10 @@ class Client:
             except RuntimeError as exc:
                 raise RuntimeError(f'Message {mid} was saved, but attachment upload failed. '
                                    f'Retry with: attach {mid} "{filename}". {exc}') from None
-        print(f'Saved as a draft in the private Mailbridge store for {to}\nID: {mid}')
+        if 'drafts' in health.get('features', []):
+            print(f'Saved as a draft in the private Mailbridge store for {to}\nID: {mid}')
+        else:
+            print(f'Saved in private Mailbridge store for {to}\nID: {mid}')
         if internet:
             self.deliver(mid, to, subject, name if attachment is not None else '')
         return mid
@@ -279,6 +300,8 @@ def parser():
     init.add_argument('--address', required=True)
     init.add_argument('--url', default='http://127.0.0.1:8787')
     init.add_argument('--ssh', default='', help='SSH destination or alias; optional')
+    init.add_argument('--server-port', type=int, default=8787,
+                      help='remote Mailbridge API port used by the SSH tunnel')
     for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'drafts', 'all']:
         sub.add_parser(cmd)
     opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
@@ -378,7 +401,10 @@ def shell(client):
 def main():
     args = parser().parse_args()
     if args.command == 'init':
-        config = {'address': valid_address(args.address), 'url': args.url, 'ssh': args.ssh}
+        if not 1024 <= args.server_port <= 65535:
+            raise ValueError('Server port must be between 1024 and 65535')
+        config = {'address': valid_address(args.address), 'url': args.url, 'ssh': args.ssh,
+                  'server_port': args.server_port}
         Client(config, '')  # Validate before persisting.
         args.config.parent.mkdir(parents=True, exist_ok=True)
         with args.config.open('x', encoding='utf-8') as out:
@@ -389,13 +415,9 @@ def main():
     if args.mailbox:
         config['address'] = valid_address(args.mailbox)
     if args.command == 'connect':
-        dest = config.get('ssh', '')
-        if not dest or dest.startswith('-') or any(c.isspace() for c in dest):
-            raise ValueError('Set a valid ssh destination in the configuration')
-        port = urllib.parse.urlsplit(Client(config, '').url).port or 80
+        command = tunnel_command(config)
         print('Keep this terminal open for the SSH tunnel. Open Mailbridge in another terminal.', flush=True)
-        result = subprocess.run(['ssh', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30',
-                                 '-N', '-L', f'127.0.0.1:{port}:127.0.0.1:8787', dest])
+        result = subprocess.run(command)
         if result.returncode:
             raise RuntimeError('SSH tunnel exited unsuccessfully')
         return

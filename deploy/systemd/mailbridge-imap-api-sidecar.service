@@ -1,5 +1,5 @@
 [Unit]
-Description=Mailbridge read-only Dovecot API adapter
+Description=Mailbridge Dovecot compatibility pilot API adapter
 After=mailbridge-dovecot-sidecar.service
 Requires=mailbridge-dovecot-sidecar.service
 

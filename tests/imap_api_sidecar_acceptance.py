@@ -16,7 +16,7 @@ import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 RUNTIME = PROJECT / '.runtime'
-CONFIG = RUNTIME / 'pilot-client.json'
+CONFIG = RUNTIME / 'dovecot-pilot-client.json'
 MAILBASE = RUNTIME / 'dovecot-sidecar'
 ADDRESS = 'pilot-test@hymecymeyseh.fun'
 

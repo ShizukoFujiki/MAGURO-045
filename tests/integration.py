@@ -13,7 +13,7 @@ import urllib.parse
 import io
 from contextlib import redirect_stdout
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "clients"))
-from mailbridge import Client
+from mailbridge import Client, tunnel_command
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from import_eml import import_message, parse_eml
 from fetch_inbound import fetch_pending, receipt_key
@@ -65,6 +65,12 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
 
     proc = start()
     try:
+        assert tunnel_command({'url': 'http://127.0.0.1:8787', 'ssh': 'maildev@example.net',
+                               'server_port': 8788}) == [
+            'ssh', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30',
+            '-N', '-L', '127.0.0.1:8787:127.0.0.1:8788', 'maildev@example.net']
+        assert tunnel_command({'url': 'http://127.0.0.1:8787', 'ssh': 'maildev@example.net'})[-2] == \
+            '127.0.0.1:8787:127.0.0.1:8787'
         assert request('GET', '/v1/messages', auth=None)[0] == 401
         assert request('POST', '/v1/messages', b'no', auth='wrong')[0] == 401
         assert request('GET', '/v1/messages') == (200, b'[]')

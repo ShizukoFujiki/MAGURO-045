@@ -2,6 +2,17 @@
 
 For the Windows workflow verified on 2026-10-06, see [Reconnect to private Mailbridge](RECONNECT.md).
 
+For the isolated same-host copy on remote port 8788, initialize the Windows
+client with its normal local port and set the remote port explicitly:
+
+```powershell
+py -3 .\mailbridge.py init --address pilot-test@hymecymeyseh.fun --ssh maildev@SERVER --server-port 8788
+py -3 .\mailbridge.py connect
+```
+
+Keep `connect` running in one PowerShell window; use Mailbridge in a second.
+This setting points that client at the isolated pilot copy.
+
 Mailbridge stores messages privately. Addresses are internal routing labels unless
 you explicitly request Internet delivery through the server's local Postfix queue.
 

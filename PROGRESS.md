@@ -1,5 +1,21 @@
 # Project progress
 
+### Use the existing C API copy as the primary pilot: 2026-11-13
+
+- Simplified the primary pilot to the side-by-side copy of the existing C API on
+  loopback 8788, with its own empty data store and token. The local pilot client
+  now points to that copy; its health endpoint reports addressed mail and opt-in
+  Postfix submission. No real mail was copied or sent.
+- Added an explicit remote SSH server-port setting so Windows clients can tunnel
+  local 8787 to the copied server's 8788. The default remains remote 8787 for
+  existing installations.
+- `python3 tests/integration.py` passed, including terminal workflows, message
+  storage, attachments, replies and inbound MIME import against an isolated
+  temporary C API. Static compilation and whitespace checks passed.
+- Next: adapt the existing inbound importer to target this copy's private data
+  store without running two consumers against the same live inbound archive.
+  Dovecot remains a separate compatibility experiment.
+
 ### Side-by-side terminal draft integration: 2026-11-12
 
 - Added Dovecot-backed draft saving to the isolated terminal client pilot.
