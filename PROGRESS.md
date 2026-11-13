@@ -29,6 +29,8 @@
 - Prepared a mode-0600 pilot poller config that reuses the current screening
   policy and credential-file reference while targeting the sidecar token.
   `--check-config` passed without remote access. The poller is not enabled or run.
+- Local systemd reports the existing inbound timer and service inactive, with
+  no local poller process. This does not rule out a consumer elsewhere.
 
 ### Side-by-side terminal draft integration: 2026-11-12
 

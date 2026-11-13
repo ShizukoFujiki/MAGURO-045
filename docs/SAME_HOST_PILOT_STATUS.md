@@ -38,8 +38,11 @@ single-consumer cutover or separate test archive is ready.
 - Prepared `.runtime/inbound-pilot.json` with the existing screening policy and
   Cloudflare credential-file reference, but with the pilot API token. It is
   mode 0600 and `poll_inbound.py --check-config` passed. The live poll command
-  was not run; it remains unsafe until the production timer/consumer is stopped
-  for a controlled switch.
+  was not run; verify there is no other consumer before a controlled switch.
+- A read-only host check on 2026-11-13 found `mailbridge-inbound.timer` and
+  `mailbridge-inbound.service` inactive, with no local `poll_inbound.py` process.
+  This only describes this host's systemd/process state; it does not rule out an
+  external consumer.
 
 ## Separate Dovecot compatibility experiment
 
