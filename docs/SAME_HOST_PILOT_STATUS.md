@@ -18,14 +18,23 @@ Updated: 2026-11-13
   client can store, list, read, reply to and handle attachments through the
   existing API; external Postfix submission must still be explicitly requested.
 - The health endpoint on this copied API was checked successfully on
-  2026-11-13. Its separate store has not received imported or real messages.
+  2026-11-13. Its store is separate from production and contains only the
+  synthetic message documented below.
+- On 2026-11-13, one synthetic multipart message was imported through the
+  existing `scripts/import_eml.py` function into this running copy. The normal
+  terminal API read back the sender, body and attachment successfully (message
+  ID `77e4cc79b2098c73d042712aef6c13a3`). This synthetic record remains in the
+  pilot store; no real message was fetched or imported.
 - The Windows client can use local port 8787 and set `--server-port 8788`; the
   SSH tunnel forwards local 8787 to this isolated copy on remote port 8788.
 - The unit file is tracked at
   [`deploy/systemd/mailbridge-sidecar.service`](../deploy/systemd/mailbridge-sidecar.service).
 
-The remaining connection is to run the existing inbound importer against this
-copy's private `data/` directory. Keep the production importer and store intact.
+The direct MIME importer now works against the copy. The full Cloudflare poller
+is not pointed at it: its processed receipts are shared in the live KV archive,
+so running a second consumer could acknowledge mail without importing it into
+the original store. Keep the production importer and store intact until a
+single-consumer cutover or separate test archive is ready.
 
 ## Separate Dovecot compatibility experiment
 

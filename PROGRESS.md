@@ -16,6 +16,17 @@
   store without running two consumers against the same live inbound archive.
   Dovecot remains a separate compatibility experiment.
 
+### Synthetic inbound import into the copied API: 2026-11-13
+
+- Imported one synthetic multipart message into the running C API copy on
+  `127.0.0.1:8788` using the existing MIME importer. Readback confirmed sender,
+  body and attachment through the Mailbridge API. Pilot message ID:
+  `77e4cc79b2098c73d042712aef6c13a3`.
+- This test did not access Cloudflare KV, send mail, or touch the production
+  store. The full poller remains separate because its processed receipts are
+  shared with the active inbound path; a second poller could claim mail for the
+  wrong store.
+
 ### Side-by-side terminal draft integration: 2026-11-12
 
 - Added Dovecot-backed draft saving to the isolated terminal client pilot.
