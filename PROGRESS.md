@@ -26,6 +26,9 @@
   store. The full poller remains separate because its processed receipts are
   shared with the active inbound path; a second poller could claim mail for the
   wrong store.
+- Prepared a mode-0600 pilot poller config that reuses the current screening
+  policy and credential-file reference while targeting the sidecar token.
+  `--check-config` passed without remote access. The poller is not enabled or run.
 
 ### Side-by-side terminal draft integration: 2026-11-12
 

@@ -30,11 +30,16 @@ Updated: 2026-11-13
 - The unit file is tracked at
   [`deploy/systemd/mailbridge-sidecar.service`](../deploy/systemd/mailbridge-sidecar.service).
 
-The direct MIME importer now works against the copy. The full Cloudflare poller
-is not pointed at it: its processed receipts are shared in the live KV archive,
-so running a second consumer could acknowledge mail without importing it into
-the original store. Keep the production importer and store intact until a
+The direct MIME importer now works against the copy. No active Cloudflare
+poller points at it. Poller receipts are shared in the live KV archive, so
+running a second consumer could acknowledge mail without importing it into the
+original store. Keep the production importer and store intact until a
 single-consumer cutover or separate test archive is ready.
+- Prepared `.runtime/inbound-pilot.json` with the existing screening policy and
+  Cloudflare credential-file reference, but with the pilot API token. It is
+  mode 0600 and `poll_inbound.py --check-config` passed. The live poll command
+  was not run; it remains unsafe until the production timer/consumer is stopped
+  for a controlled switch.
 
 ## Separate Dovecot compatibility experiment
 
