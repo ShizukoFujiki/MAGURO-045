@@ -1,5 +1,28 @@
 # Project progress
 
+### Side-by-side Dovecot read integration: 2026-11-12
+
+- Started a separate same-host pilot on branch `maildev/same-host-pilot` without
+  replacing the current Mailbridge or primary Postfix service. The C API pilot
+  remains isolated on loopback port 8788 with a separate empty store.
+- Added a rootless Dovecot sidecar with disposable accounts and Maildirs on
+  loopback IMAPS 19993 and LMTP 2024, plus a read-only HTTP adapter on 8789.
+  Updated the existing terminal client to pass its configured mailbox identity
+  to the adapter. The adapter reads the Dovecot mailbox over IMAP; it uses
+  `BODY.PEEK[]` so listing/metadata reads do not change the unread flag.
+- Synthetic checks passed for bad-password rejection, TLS certificate
+  validation, LMTP delivery, exact MIME fetch, folders, persistent `\Seen`,
+  account inbox separation, terminal listing/reading, HTML link preservation,
+  attachment download and unread-state preservation after listing.
+- Remaining: write-side API operations and SMTP submission are not enabled. The
+  read-only adapter is limited to one disposable test account. The C API file
+  store, Dovecot store and real inbound import path are not yet unified; no real
+  email was imported or sent. No phone or public network access is configured.
+- No production service, DNS, firewall or router was changed. The local services
+  bind only to loopback. Tests run: `python3 tests/dovecot_sidecar_acceptance.py`
+  and `python3 tests/imap_api_sidecar_acceptance.py`; Python compilation and
+  `git diff --check` passed.
+
 ### Mail-client installation and rollback planning: 2026-11-12
 
 - Reviewed the latest DevOps and Auroraixion email checkpoints. Auroraixion

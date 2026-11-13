@@ -78,7 +78,9 @@ class Client:
 
     def request(self, method, path, body=None, headers=None):
         req = urllib.request.Request(self.url + '/v1/' + path, data=body, method=method,
-                                     headers={'Authorization': 'Bearer ' + self.token, **(headers or {})})
+                                     headers={'Authorization': 'Bearer ' + self.token,
+                                              'X-Mailbridge-Account': self.address,
+                                              **(headers or {})})
         try:
             with self.http.open(req, timeout=15) as response:
                 return response.read()

@@ -15,23 +15,8 @@ Updated: 2026-11-12
 - The unit file is tracked at
   [`deploy/systemd/mailbridge-sidecar.service`](../deploy/systemd/mailbridge-sidecar.service).
 
-## Still required before this is a mail-client pilot
-
-- The API's file-store is not yet connected to a canonical IMAP mailbox.
-- Dovecot is installed but inactive; `maildev` cannot run sudo. No IMAP listener
-  was started for this instance.
-- No isolated SMTP submission service or Dovecot SASL integration was started.
-  The API's outbound capability uses the host's existing sendmail interface;
-  do not use it for pilot messages until a test route is explicitly prepared.
-- There is no client-usable trusted certificate or external network path for
-  this instance. It is loopback-only.
-- No real messages or credentials were migrated. The existing store remains
-  untouched.
-
-This is the first isolated application process only. Do not describe it as
-working IMAP/SMTP, phone access, or a production-ready replacement. The next
-engineering milestone is to connect the pilot API and Dovecot to one disposable
-canonical mailbox, then add an isolated authenticated SMTP submission path.
+This C API instance remains separate from Dovecot and is not used by the pilot
+terminal-client configuration below.
 
 ## Dovecot protocol sidecar
 
@@ -44,16 +29,34 @@ canonical mailbox, then add an isolated authenticated SMTP submission path.
   TLS-verified IMAP session rejected an incorrect password, accepted the pilot
   account, fetched the message with the original MIME bytes intact, and created
   a test folder.
-- The IMAP read-flag check used an over-escaped `\\Seen` value and failed at
-  that step. A follow-up check was interrupted before returning, so persistent
-  read-state and cross-account inbox separation are not yet verified.
-- This Dovecot test store is still separate from the pilot C API's empty
-  `data/`; SMTP submission is not configured. No real mail or public listener
-  was involved.
+- A repeatable synthetic acceptance check now passes persistent `\Seen` state
+  across reconnect and verifies the second account cannot see the pilot message.
+- The separate read-only HTTP adapter runs on `127.0.0.1:8789`; it uses IMAP to
+  list/read the same Dovecot mailbox and serves the existing terminal client.
+  The client now sends its configured account header, and an acceptance check
+  confirms the terminal view retains the HTML link and downloads the test
+  attachment. The adapter is tracked at
+  [`scripts/imap_api_sidecar.py`](../scripts/imap_api_sidecar.py).
+- The adapter is read-only. Mailbridge API writes, authenticated SMTP submission,
+  live inbound routing, and the old C file-store integration are not implemented.
+  No real messages were migrated and no external mail was sent.
+- The adapter uses `BODY.PEEK[]` to preserve unread state; the acceptance check
+  confirmed a terminal inbox listing did not mark a synthetic message as read.
+  Reproduce with `python3 tests/dovecot_sidecar_acceptance.py` and
+  `python3 tests/imap_api_sidecar_acceptance.py`.
+- The test certificate is self-signed and all three pilot listeners are
+  loopback-only. This is not phone-ready or a production service. `maildev` has
+  no sudo access to configure the separate Postfix submission instance.
+
+The next milestone is write-side integration: save sent/API-created messages
+into the canonical Dovecot mailbox, then add authenticated Postfix submission
+with sender ownership checks. Keep the old C API and production mail path
+unchanged until that pilot is complete.
 
 To stop the pilot without affecting the existing service:
 
 ```sh
 systemctl --user disable --now mailbridge-sidecar.service
 systemctl --user disable --now mailbridge-dovecot-sidecar.service
+systemctl --user disable --now mailbridge-imap-api-sidecar.service
 ```
