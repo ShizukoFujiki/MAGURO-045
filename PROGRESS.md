@@ -31,6 +31,11 @@
   `--check-config` passed without remote access. The poller is not enabled or run.
 - Local systemd reports the existing inbound timer and service inactive, with
   no local poller process. This does not rule out a consumer elsewhere.
+- A read-only live Cloudflare dry-run fetched 28 pending messages into the
+  private pilot review spool. All 28 were held and none imported/acknowledged:
+  6 multiple-attachment, 12 no-readable-text, 2 Unicode parse errors, 3
+  historical, 2 authentication, 2 spam-score and 1 unsupported-content holds.
+  No messages were released by weakening screening.
 
 ### Side-by-side terminal draft integration: 2026-11-12
 

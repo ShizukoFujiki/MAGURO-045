@@ -43,6 +43,12 @@ single-consumer cutover or separate test archive is ready.
   `mailbridge-inbound.service` inactive, with no local `poll_inbound.py` process.
   This only describes this host's systemd/process state; it does not rule out an
   external consumer.
+- A live Cloudflare read-only dry-run on 2026-11-13 fetched 28 pending messages
+  into the pilot's private spool. All 28 were held; zero were imported or
+  acknowledged. Reasons: 6 had multiple attachments, 12 had no readable text
+  body, 2 raised Unicode parsing errors, 3 were historical, 2 failed aligned
+  authentication, 2 lacked an acceptable spam score, and 1 had unsupported
+  content. The archive originals and production store were unchanged.
 
 ## Separate Dovecot compatibility experiment
 
