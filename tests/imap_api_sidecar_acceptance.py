@@ -77,8 +77,40 @@ def main():
         status, rows = client.search(None, 'UNSEEN', 'HEADER',
                                      'X-Mailbridge-API-Test-ID', marker)
         assert status == 'OK' and rows[0], 'Terminal listing marked the new message as read'
+
+    with tempfile.TemporaryDirectory(dir=RUNTIME) as directory:
+        source = Path(directory) / 'draft.bin'
+        source.write_bytes(b'synthetic draft attachment')
+        output = run_client('send', 'recipient@example.net', '--subject', 'Disposable draft test',
+                            '--body', 'This message must remain a draft.', '--file', str(source))
+        draft_match = re.search(r'ID: ([a-f0-9]{32})', output)
+        assert draft_match, output
+        draft_id = draft_match.group(1)
+        drafts = run_client('drafts')
+        assert 'Disposable draft test' in drafts and draft_id in drafts
+        rendered = run_client('read', draft_id)
+        assert 'Disposable draft test' in rendered and 'This message must remain a draft.' in rendered
+        assert 'Attachment: draft.bin' in rendered
+        downloaded = Path(directory) / 'downloaded.bin'
+        run_client('download', draft_id, str(downloaded))
+        assert downloaded.read_bytes() == b'synthetic draft attachment'
+        replacement = Path(directory) / 'replacement.bin'
+        replacement.write_bytes(b'replacement synthetic attachment')
+        run_client('attach', draft_id, str(replacement))
+        downloaded.unlink()
+        run_client('download', draft_id, str(downloaded))
+        assert downloaded.read_bytes() == b'replacement synthetic attachment'
+        with LocalTLS('localhost', 19993, ssl_context=context, timeout=10) as client:
+            client.login(ADDRESS, password)
+            assert client.select('Drafts')[0] == 'OK'
+            status, rows = client.search(None, 'HEADER', 'X-Mailbridge-Pilot-ID', draft_id)
+            assert status == 'OK' and rows[0], 'Composed message was not stored in Drafts'
+            assert client.select('Sent')[0] == 'OK'
+            status, rows = client.search(None, 'HEADER', 'X-Mailbridge-Pilot-ID', draft_id)
+            assert status == 'OK' and not rows[0], 'Draft unexpectedly appeared in Sent'
     print('PASS: terminal Mailbridge client reads the Dovecot-backed pilot inbox, '
-          'preserves the HTML link, downloads the test attachment, and keeps unread state.')
+          'preserves the HTML link, downloads the test attachment, keeps unread state, '
+          'and stores composed mail as a Dovecot draft without sending it.')
 
 
 if __name__ == '__main__':

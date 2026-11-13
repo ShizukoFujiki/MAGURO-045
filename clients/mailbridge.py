@@ -104,6 +104,8 @@ class Client:
         rows = []
         for mid in json.loads(self.request('GET', 'messages')):
             meta = self.metadata(mid)
+            if folder == 'drafts' and meta.get('folder') != 'Drafts':
+                continue
             if folder == 'inbox' and meta['to'] != self.address:
                 continue
             if folder == 'sent' and meta['from'] != self.address:
@@ -229,11 +231,12 @@ class Client:
         mid = json.loads(self.request('POST', 'messages', content, headers))['id']
         if attachment is not None:
             try:
-                self.request('PUT', f'messages/{mid}/attachment', attachment)
+                self.request('PUT', f'messages/{mid}/attachment', attachment,
+                             {'X-Mailbridge-Filename': name})
             except RuntimeError as exc:
                 raise RuntimeError(f'Message {mid} was saved, but attachment upload failed. '
                                    f'Retry with: attach {mid} "{filename}". {exc}') from None
-        print(f'Saved in private Mailbridge store for {to}\nID: {mid}')
+        print(f'Saved as a draft in the private Mailbridge store for {to}\nID: {mid}')
         if internet:
             self.deliver(mid, to, subject, name if attachment is not None else '')
         return mid
@@ -276,7 +279,7 @@ def parser():
     init.add_argument('--address', required=True)
     init.add_argument('--url', default='http://127.0.0.1:8787')
     init.add_argument('--ssh', default='', help='SSH destination or alias; optional')
-    for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'all']:
+    for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'drafts', 'all']:
         sub.add_parser(cmd)
     opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
     opener.add_argument('number', type=int)
@@ -300,7 +303,7 @@ def parser():
 
 def execute(client, args):
     cmd = args.command
-    if cmd in ('inbox', 'sent', 'all'):
+    if cmd in ('inbox', 'sent', 'drafts', 'all'):
         client.listing(cmd)
     elif cmd == 'search':
         client.listing(args.folder, ' '.join(args.query))
@@ -329,7 +332,7 @@ def execute(client, args):
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
     client.listing('inbox')
-    print('Commands: inbox, search WORDS, sent, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    print('Commands: inbox, search WORDS, sent, drafts, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()

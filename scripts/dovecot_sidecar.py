@@ -109,6 +109,10 @@ namespace inbox {{
   auto = subscribe
   special_use = \\Sent
  }}
+ mailbox Drafts {{
+  auto = subscribe
+  special_use = \\Drafts
+ }}
  mailbox Junk {{
   auto = subscribe
   special_use = \\Junk

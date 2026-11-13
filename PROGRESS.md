@@ -1,5 +1,17 @@
 # Project progress
 
+### Side-by-side terminal draft integration: 2026-11-12
+
+- Added Dovecot-backed draft saving to the isolated terminal client pilot.
+  Compose stores in Drafts, and the terminal can read/download the draft and its
+  attachment from the same mailbox. Attachment updates append a new version;
+  this Dovecot build rejects `\\Deleted`, so older versions remain in Drafts.
+- Synthetic acceptance verifies the existing read flow, HTML links, attachment
+  downloads, unread preservation, draft readback and no presence in Sent. No
+  SMTP delivery path is exposed by the pilot and no external email was sent.
+- Authenticated SMTP submission, service-grade TLS/network access, old C store
+  integration and reviewed migration/cutover remain open.
+
 ### Side-by-side Dovecot read integration: 2026-11-12
 
 - Started a separate same-host pilot on branch `maildev/same-host-pilot` without

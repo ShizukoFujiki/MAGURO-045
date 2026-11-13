@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only HTTP adapter exposing the isolated Dovecot pilot to Mailbridge clients."""
+"""HTTP adapter exposing isolated Dovecot read and draft operations to Mailbridge clients."""
 from datetime import datetime, timezone
 from email import policy
+from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 import hashlib
@@ -14,7 +15,8 @@ import re
 import socket
 import ssl
 import sys
-from urllib.parse import quote, urlsplit
+import secrets
+from urllib.parse import quote, unquote, urlsplit
 
 from import_eml import HTMLText
 
@@ -24,7 +26,7 @@ API_TOKEN = PROJECT / '.runtime/server.token'
 ADDRESS = 'pilot-test@hymecymeyseh.fun'
 IMAPS_PORT = 19993
 HTTP_PORT = 8789
-FOLDERS = ('INBOX', 'Sent', 'Projects')
+FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Projects')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
 
 
@@ -69,7 +71,18 @@ def mailbox_index(client):
         if status != 'OK' or not result:
             continue
         for uid in result[0].split():
-            key = message_id(folder, validity, uid.decode('ascii'))
+            uid_text = uid.decode('ascii')
+            key = message_id(folder, validity, uid_text)
+            status, headers = client.uid('FETCH', uid_text,
+                                         '(BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID)])')
+            if status == 'OK':
+                for header_row in headers:
+                    if isinstance(header_row, tuple) and isinstance(header_row[1], bytes):
+                        match = re.search(rb'(?im)^X-Mailbridge-Pilot-ID:\s*([a-f0-9]{32})\s*$',
+                                          header_row[1])
+                        if match:
+                            key = match.group(1).decode('ascii')
+                        break
             rows[key] = (folder, validity, uid.decode('ascii'))
     return rows
 
@@ -85,6 +98,53 @@ def fetch_raw(client, folder, uid):
         if isinstance(row, tuple) and isinstance(row[1], bytes):
             return row[1], row[0]
     raise KeyError('Message not found')
+
+
+def draft_location(client, draft_id):
+    if client.select('Drafts')[0] != 'OK':
+        raise RuntimeError('Dovecot Drafts folder is unavailable')
+    status, rows = client.uid('SEARCH', None, 'HEADER', 'X-Mailbridge-Pilot-ID', draft_id)
+    if status != 'OK' or not rows or not rows[0]:
+        return None
+    return rows[0].split()[-1].decode('ascii')
+
+
+def append_draft(client, draft_id, sender, recipient, subject, body, filename=None, attachment=None):
+    message = EmailMessage(policy=policy.SMTP)
+    message['From'] = sender
+    message['To'] = recipient
+    message['Subject'] = subject
+    message['X-Mailbridge-Pilot-ID'] = draft_id
+    message.set_content(body)
+    if attachment is not None:
+        message.add_attachment(attachment, maintype='application', subtype='octet-stream',
+                              filename=filename or 'attachment.bin')
+    # The folder is the draft state; the bundled Dovecot build rejects \Draft as
+    # an APPEND system flag, so do not set a flag it does not support.
+    status, detail = client.append('Drafts', None, None, message.as_bytes())
+    if status != 'OK':
+        raise RuntimeError('Dovecot refused draft append: ' + str(detail)[:160])
+
+
+def replace_draft_attachment(client, draft_id, attachment, filename):
+    uid = draft_location(client, draft_id)
+    if uid is None:
+        raise KeyError('Draft not found')
+    raw, _ = fetch_raw(client, 'Drafts', uid)
+    original = BytesParser(policy=policy.default).parsebytes(raw)
+    body = ''
+    for part in original.walk():
+        if part.is_multipart() or part.get_filename() or part.get_content_disposition() == 'attachment':
+            continue
+        if part.get_content_type() == 'text/plain':
+            body = str(part.get_content())
+            break
+    append_draft(client, draft_id, str(original['From']), str(original['To']),
+                 str(original['Subject']), body, filename, attachment)
+    # This pilot Dovecot build rejects the standard Deleted system flag. Keep
+    # the prior version in Drafts; mailbox_index returns the newest UID for the
+    # stable pilot ID, so readers see the replacement without destructive IMAP
+    # operations. Cleanup can be added after the server's flag policy is fixed.
 
 
 def parse_message(raw):
@@ -183,7 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == '/v1/health':
-            data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly']}).encode()
+            data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly',
+                                                              'drafts']}).encode()
             self.respond(200, 'application/json', data)
             return
         client = None
@@ -209,6 +270,7 @@ class Handler(BaseHTTPRequestHandler):
             folder, _, uid = location
             raw, _ = fetch_raw(client, folder, uid)
             metadata, body, attachment = parse_message(raw)
+            metadata['folder'] = folder
             if resource == 'metadata':
                 self.respond(200, 'application/json', json.dumps(metadata).encode())
             elif resource == 'attachment':
@@ -230,10 +292,66 @@ class Handler(BaseHTTPRequestHandler):
                     pass
 
     def do_POST(self):
-        self.error(405, 'Read-only pilot; writes are not enabled')
+        if not self.authorized():
+            self.error(401, 'Unauthorized')
+            return
+        if urlsplit(self.path).path != '/v1/messages':
+            self.error(404, 'Not found')
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '-1'))
+            if size < 0 or size > 16 * 1024 * 1024:
+                self.error(413, 'Draft body must be at most 16 MiB')
+                return
+            sender = self.headers.get('X-Mailbridge-From', '').lower()
+            recipient = self.headers.get('X-Mailbridge-To', '').lower()
+            if sender != ADDRESS or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9.\-]+', recipient):
+                self.error(400, 'Invalid pilot draft addresses')
+                return
+            subject = unquote(self.headers.get('X-Mailbridge-Subject', ''))
+            reply = self.headers.get('X-Mailbridge-Reply-To', '')
+            if len(subject.encode('utf-8')) > 330 or len(reply) > 128:
+                self.error(400, 'Draft metadata exceeds limits')
+                return
+            body = self.rfile.read(size).decode('utf-8')
+            draft_id = secrets.token_hex(16)
+            client = connect_mailbox()
+            try:
+                append_draft(client, draft_id, sender, recipient, subject, body)
+            finally:
+                client.logout()
+            self.respond(200, 'application/json', json.dumps({'id': draft_id}).encode())
+        except (UnicodeError, ValueError, OSError, imaplib.IMAP4.error, RuntimeError) as exc:
+            self.error(503, 'Could not save pilot draft: ' + str(exc))
 
     def do_PUT(self):
-        self.error(405, 'Read-only pilot; writes are not enabled')
+        if not self.authorized():
+            self.error(401, 'Unauthorized')
+            return
+        match = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/attachment', urlsplit(self.path).path)
+        if not match:
+            self.error(404, 'Not found')
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '-1'))
+            if size < 0 or size > 16 * 1024 * 1024:
+                self.error(413, 'Attachment must be at most 16 MiB')
+                return
+            attachment = self.rfile.read(size)
+            filename = unquote(self.headers.get('X-Mailbridge-Filename', '')) or 'attachment.bin'
+            if len(filename) > 255:
+                self.error(400, 'Attachment filename exceeds limit')
+                return
+            client = connect_mailbox()
+            try:
+                replace_draft_attachment(client, match.group(1), attachment, filename)
+            finally:
+                client.logout()
+            self.respond(200, 'application/json', b'{"status":"saved"}')
+        except KeyError:
+            self.error(404, 'Draft not found')
+        except (ValueError, OSError, imaplib.IMAP4.error, RuntimeError) as exc:
+            self.error(503, 'Could not update pilot draft: ' + str(exc))
 
 
 def main():
