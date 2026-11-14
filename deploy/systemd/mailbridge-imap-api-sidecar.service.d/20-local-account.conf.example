@@ -1,0 +1,2 @@
+[Service]
+EnvironmentFile=/home/maildev/projects/mailbridge-sidecar/.runtime/imap-api-sidecar.env

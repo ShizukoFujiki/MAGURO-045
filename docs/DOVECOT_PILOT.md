@@ -56,6 +56,16 @@ this does not provision Dovecot accounts or create an account directory. Keep
 the default disposable account for the acceptance experiment until another
 isolated account has been provisioned and verified.
 
+Secret-free starting templates for a user-service override are tracked at
+[`deploy/systemd/mailbridge-imap-api-sidecar.env.example`](../deploy/systemd/mailbridge-imap-api-sidecar.env.example)
+and
+[`deploy/systemd/mailbridge-imap-api-sidecar.service.d/20-local-account.conf.example`](../deploy/systemd/mailbridge-imap-api-sidecar.service.d/20-local-account.conf.example).
+The server administrator should fill the environment file with confirmed
+staging paths and account settings, keep it private, and create the password
+file and CA file on the server. Do not send passwords or copy a production
+credential into the pilot. The example drop-in is not installed, and the
+running service has not been restarted or reconfigured.
+
 ## Reproduce on this Ubuntu 26.04 host
 
 Dependencies: Python 3, OpenSSL, bubblewrap, dpkg-deb, and the extracted Ubuntu
