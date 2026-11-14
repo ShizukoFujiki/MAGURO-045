@@ -11,13 +11,16 @@ trusted TLS. The intended client endpoints are IMAPS on TCP 993 and SMTP
 submission on TCP 587. The public hostname selected so far is
 `postoffice.hymecymeyseh.fun`; confirm this with the owner before publishing it.
 
-Auroraixion's November 11 checkpoint reported no A/AAAA records or 993/587
-listeners, Dovecot inactive, router IPv6 unchecked, and ISP address stability
-unknown. A fresh read-only host check on November 12 confirmed Postfix active,
-Dovecot inactive, and no 993/587 listeners. The system resolver returned no
-addresses for `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`; this was
-not an authoritative DNS query. Router IPv6 and ISP address stability remain
-unverified. Public access must stay closed until the gates below are verified.
+Auroraixion's November 14 email reports that the Linksys router has IPv6 set to
+Automatic/Enabled but receives no IPv6 prefix and has no IPv6 port rules. The
+router's IPv4 WAN address matched the current public IPv4 address; the ISP's
+address stability is unknown. Single Port Forwarding is available, but there
+are no 993/587 rules. Auroraixion's earlier read-only host and DNS checks found
+no A/AAAA records for `postoffice.hymecymeyseh.fun` or
+`mail.hymecymeyseh.fun`, Dovecot inactive, and no 993/587 listeners. The DNS
+check used the system resolver, not an authoritative query. These are team
+reported observations, not a fresh independent network audit. Public access
+must stay closed until the gates below are verified.
 
 ## Preferred rollout: side-by-side on the intended server
 
@@ -81,11 +84,11 @@ checks, not a complete production audit.
 | Area | Evidence so far | Remaining gate |
 |---|---|---|
 | IMAP | Disposable Dovecot pilot retrieved a synthetic message over encrypted IMAP; Dovecot auth checks distinguish disposable accounts. | Dovecot is currently inactive. Connect it to the canonical mailbox backend and verify real account provisioning, credentials, folders and read state. |
-| SMTP submission | Auroraixion reported isolated Postfix queue acceptance for the PR #25 test matrix. Staged submission config requires TLS/auth and rejects message DATA. | No live 587 listener. Complete visible-From ownership enforcement, Dovecot SASL integration, and delivery into the authoritative store; retain relay-denial and queue-restart checks. |
-| Trusted TLS and reachability | Local disposable certificate validation was exercised. | No 993/587 listener or system-resolver address for the selected mail hostnames. Provision and renew a trusted public certificate, then verify external reachability only after router, firewall, ISP and DNS review. |
+| SMTP submission | Auroraixion's Nov 14 email confirms the Nov 10 isolated Postfix/Dovecot queue test passed TLS, SMTP AUTH policy, relay-denial, account ownership, MIME preservation and queue-restart checks. It used synthetic accounts, no outbound transport, and no production changes. | No live 587 listener. Complete visible-From ownership enforcement, Dovecot SASL integration, and delivery into the authoritative store; retain relay-denial and queue-restart checks. |
+| Trusted TLS and reachability | Local disposable certificate validation was exercised. Auroraixion reports IPv4 WAN matches the current public address, but the ISP address stability is unknown; router IPv6 is enabled without a delegated prefix. | No 993/587 listener or DNS address for the selected mail hostnames. Confirm stable addressing or select a hosted endpoint, provision and renew a trusted public certificate, and verify external reachability only after router, firewall, ISP and DNS review. |
 | Account isolation | Synthetic multi-account IMAP and SMTP-auth identity checks passed in isolated tests. | Prove real mailbox-to-login mapping and cross-account authorization against the shared canonical backend. |
 | Canonical storage and recovery | Encrypted remote listing/quota and one unique canary write/read/delete passed, per DevOps' November 10 gate report. | Independently retrieve the recovery key and restore; set/test retention; refresh full data/writer inventory; reconcile arrivals during capture; rehearse full restore and rollback. |
-| Phone acceptance | No end-to-end phone client acceptance reported. | Configure one owner-selected mailbox in iOS Mail or Android Outlook over cellular/external Wi-Fi; verify receive, send, folders, attachments, restart and restore. |
+| Phone acceptance | No end-to-end phone client acceptance reported. Current router/host findings do not provide a usable remote endpoint. | Configure one owner-selected mailbox in iOS Mail or Android Outlook over cellular/external Wi-Fi; verify receive, send, folders, attachments, restart and restore. |
 
 The detailed backup evidence is in the [sanitized DevOps gate report](https://github.com/ShizukoFujiki/disaster-recovery/blob/d4c487e427332c7586751bcfeaa333d26544f955/mail-backup-review/GATE-STATUS-2026-11-10.md).
 
