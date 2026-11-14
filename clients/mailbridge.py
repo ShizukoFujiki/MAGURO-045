@@ -134,10 +134,18 @@ class Client:
             meta = self.metadata(mid)
             if folder == 'drafts' and meta.get('folder') != 'Drafts':
                 continue
-            if folder == 'inbox' and meta['to'] != self.address:
-                continue
-            if folder == 'sent' and meta['from'] != self.address:
-                continue
+            if folder == 'inbox':
+                if meta.get('folder'):
+                    if meta['folder'] != 'INBOX':
+                        continue
+                elif meta['to'] != self.address:
+                    continue
+            if folder == 'sent':
+                if meta.get('folder'):
+                    if meta['folder'] != 'Sent':
+                        continue
+                elif meta['from'] != self.address:
+                    continue
             if query is not None:
                 body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
                 fields = [meta['from'], meta['to'], urllib.parse.unquote(meta['subject']),
