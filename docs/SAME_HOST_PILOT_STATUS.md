@@ -116,11 +116,13 @@ single-consumer cutover or separate test archive is ready.
   no sudo access to configure the separate Postfix submission instance.
 
 The next milestone for the primary copy is to review the seven remaining holds
-with their operators: three historical messages, two without an aligned DKIM
-pass despite SPF and DMARC passes, and two missing the spam-score header. Keep
-them held unless the source evidence supports a safe policy decision. Confirm a
-single shared-archive consumer before any acknowledgment or cutover. The existing
-Postfix listener and production mail path remain unchanged.
+with their operators: messages received October 4–6 predate the configured
+October 8 cutoff; two have SPF and DMARC passes but no aligned passing DKIM
+signature; and two lack Cloudflare's spam-score header. Keep them held pending
+an owner decision on the history window or provider evidence for the
+authentication/spam metadata. Confirm a single shared-archive consumer before
+any acknowledgment or cutover. The existing Postfix listener and production
+mail path remain unchanged.
 
 To stop the pilot without affecting the existing service:
 

@@ -21,11 +21,14 @@
   errors or existing acknowledgment receipts. All 21 eligible messages are
   copied and byte-verified in the isolated 8788 store. No shared receipts were
   written, and the production store remains unchanged.
-- Remaining holds: 3 historical; 2 with SPF and DMARC pass but no aligned
-  passing DKIM result; and 2 missing the spam-score header. These stay held
-  until the source/configuration evidence is clarified.
-- Next: review the seven authentication, age and spam-score holds with their
-  operators and keep the shared archive single-consumer until cutover.
+- Remaining holds: three messages arrived October 4, 5 and 6, before the
+  configured October 8 cutoff; two have SPF and DMARC passes but no aligned
+  passing DKIM signature; and two lack the Cloudflare spam-score header. These
+  stay held. Resolving them needs an owner decision on the historical cutoff or
+  upstream evidence for DKIM/spam metadata; no screening checks were relaxed.
+- Next: confirm whether the October 4–6 messages should be in the migration
+  window, and obtain provider evidence for the two DKIM and two spam-metadata
+  holds. Keep the shared archive single-consumer until cutover.
 
 ### Multiple-attachment inbound support in the isolated C API copy: 2026-11-13
 
