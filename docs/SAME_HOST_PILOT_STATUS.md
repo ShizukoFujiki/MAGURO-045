@@ -24,7 +24,7 @@ Updated: 2026-11-13
   existing `scripts/import_eml.py` function into this running copy. The normal
   terminal API read back the sender, body and attachment successfully (message
   ID `77e4cc79b2098c73d042712aef6c13a3`). This synthetic record remains in the
-  pilot store; no real message was fetched or imported.
+  pilot store. The initial synthetic test did not import real messages.
 - The Windows client can use local port 8787 and set `--server-port 8788`; the
   SSH tunnel forwards local 8787 to this isolated copy on remote port 8788.
 - The unit file is tracked at
@@ -60,7 +60,16 @@ single-consumer cutover or separate test archive is ready.
   terminal listing/download, verified acknowledgment, retry behavior, and the
   legacy single-attachment path. `make`, `python3 tests/integration.py`, Python
   compilation and `git diff --check` passed. No real message was imported or
-  acknowledged, no email was sent, and no service was restarted or changed.
+  acknowledged during those automated tests, and no email was sent.
+- After the feature passed, a read-only refresh of the shared archive confirmed
+  3 eligible and 25 held messages, with zero existing receipts/errors. The 3
+  eligible messages were copied to the isolated sidecar and their stored bodies,
+  attachment names and attachment bytes were verified against the private spool.
+  No shared acknowledgment receipts were written, so the existing consumer can
+  still process these messages. The production store was untouched.
+- The sidecar service was restarted to load the committed code and its health
+  endpoint returned `status: ok` on port 8788. The original port 8787 service
+  was not targeted.
 
 ## Separate Dovecot compatibility experiment
 

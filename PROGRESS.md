@@ -7,16 +7,20 @@
   indexed retrieval/storage and terminal download selection. Legacy one-file API
   behavior remains supported; Postfix submission builds a multipart message
   from every stored attachment.
-- Kept screening intact. This change only removes the parser's former
-  multiple-attachment limitation; it does not approve held messages or import
-  anything from the saved live archive.
+- Kept screening intact. The parser change only removes the former
+  multiple-attachment limitation. A separate read-only archive refresh then
+  found three eligible messages; those were copied to the sidecar under the
+  existing policy without writing shared acknowledgment receipts.
 - `make`, `python3 tests/integration.py`, Python compilation and
   `git diff --check` passed. Integration verified two-file import/readback,
   terminal download, acknowledgment byte checks, retry safety and legacy
-  compatibility. No real email was imported, acknowledged or sent. No service
-  or production path was changed.
-- Next: revalidate the saved inbound spool with the updated parser and resolve
-  the remaining screening holds before any real-message import.
+  compatibility. A read-only refresh confirmed 3 eligible and 25 held messages.
+  The three eligible messages were copied to the isolated sidecar and their
+  bodies and attachment bytes were verified. No shared acknowledgment was
+  written, no email was sent and the production store was untouched. The 8788
+  sidecar restarted successfully and passed its health check.
+- Next: investigate the remaining screening holds and keep the shared archive
+  receipt path single-consumer until cutover is planned.
 
 ### Use the existing C API copy as the primary pilot: 2026-11-13
 
@@ -30,9 +34,9 @@
 - `python3 tests/integration.py` passed, including terminal workflows, message
   storage, attachments, replies and inbound MIME import against an isolated
   temporary C API. Static compilation and whitespace checks passed.
-- Next: adapt the existing inbound importer to target this copy's private data
-  store without running two consumers against the same live inbound archive.
-  Dovecot remains a separate compatibility experiment.
+- Follow-on: multiple-attachment support, archive refresh and an isolated pilot
+  import are recorded in the latest progress entry above. Dovecot remains a
+  separate compatibility experiment.
 
 ### Synthetic inbound import into the copied API: 2026-11-13
 
@@ -46,7 +50,8 @@
   wrong store.
 - Prepared a mode-0600 pilot poller config that reuses the current screening
   policy and credential-file reference while targeting the sidecar token.
-  `--check-config` passed without remote access. The poller is not enabled or run.
+  `--check-config` passed without remote access. At this checkpoint, the poller
+  was not enabled or run.
 - Local systemd reports the existing inbound timer and service inactive, with
   no local poller process. This does not rule out a consumer elsewhere.
 - A read-only live Cloudflare dry-run fetched 28 pending messages into the
