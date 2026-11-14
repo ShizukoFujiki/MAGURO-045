@@ -31,6 +31,31 @@ optional Pigeonhole settings module is masked in the test because Sieve is not
 part of this pilot. System Postfix, Cloudflare routing, the C store and the active
 inbound timer are untouched. No actual incoming email is delivered to the pilot.
 
+## Pointing the HTTP adapter at another isolated mailbox
+
+The adapter still serves one Dovecot account per process, but its account and
+connection details can be set through the service environment instead of editing
+the script. Supported settings are:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MAILBRIDGE_IMAP_ACCOUNT` | `pilot-test@hymecymeyseh.fun` | Exact login and API mailbox identity |
+| `MAILBRIDGE_IMAP_HOST` | `127.0.0.1` | Dovecot IMAPS address; must be loopback |
+| `MAILBRIDGE_IMAPS_PORT` | `19993` | Local IMAPS listener port; standard port 993 is also accepted |
+| `MAILBRIDGE_IMAP_TLS_NAME` | `localhost` | Name checked against the Dovecot certificate |
+| `MAILBRIDGE_IMAP_PASSWORD_FILE` | `.runtime/dovecot-sidecar/pilot-password` | Private Dovecot account password file |
+| `MAILBRIDGE_IMAP_CA_FILE` | `.runtime/dovecot-sidecar/certs/server.pem` | CA or certificate used to verify Dovecot TLS |
+| `MAILBRIDGE_API_TOKEN_FILE` | `.runtime/server.token` | Private token used by the Mailbridge HTTP client |
+| `MAILBRIDGE_IMAP_API_PORT` | `8789` | HTTP adapter port; it always binds to loopback |
+| `MAILBRIDGE_DOVECOT_RUNTIME` | `.runtime/dovecot-sidecar` | Base used for default password and certificate paths |
+
+The API token and password files must be regular files owned by the service user
+with no group or other permissions. The HTTP API and IMAPS connection remain
+loopback-only. A separate process and private token are needed for each mailbox;
+this does not provision Dovecot accounts or create an account directory. Keep
+the default disposable account for the acceptance experiment until another
+isolated account has been provisioned and verified.
+
 ## Reproduce on this Ubuntu 26.04 host
 
 Dependencies: Python 3, OpenSSL, bubblewrap, dpkg-deb, and the extracted Ubuntu

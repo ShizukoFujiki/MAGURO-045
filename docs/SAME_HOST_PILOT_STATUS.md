@@ -117,8 +117,11 @@ single-consumer cutover or separate test archive is ready.
   drafts, up to 16 files and 16 MiB combined. Updating a draft appends a newer
   MIME snapshot and preserves its other attachments; this Dovecot build still
   rejects the delete flag used to remove older versions. The terminal compose
-  command itself still accepts one attachment per draft. This does not yet add
-  inbound delivery into Dovecot's INBOX or connect the adapter to live accounts.
+  command itself still accepts one attachment per draft. The adapter's account,
+  local IMAPS endpoint, TLS name, password file, CA file and API port are now
+  configurable for one mailbox per process; the running pilot still uses only
+  the disposable account. This does not yet add inbound delivery into Dovecot's
+  INBOX or connect the adapter to live accounts.
   The adapter exposes Dovecot's `\\Seen` flag; terminal listings show read state,
   and opening a message sets `\\Seen` so the change can sync with standard IMAP
   clients. Inbox and Sent terminal views now use Dovecot folder placement, so

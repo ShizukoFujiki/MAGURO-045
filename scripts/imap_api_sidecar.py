@@ -9,10 +9,13 @@ import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import imaplib
+import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import socket
+import stat
 import ssl
 import sys
 import secrets
@@ -21,26 +24,43 @@ from urllib.parse import quote, unquote, urlsplit
 from import_eml import HTMLText
 
 PROJECT = Path(__file__).resolve().parents[1]
-BASE = PROJECT / '.runtime/dovecot-sidecar'
-API_TOKEN = PROJECT / '.runtime/server.token'
-ADDRESS = 'pilot-test@hymecymeyseh.fun'
-IMAPS_PORT = 19993
-HTTP_PORT = 8789
+BASE = Path(os.environ.get('MAILBRIDGE_DOVECOT_RUNTIME', PROJECT / '.runtime/dovecot-sidecar'))
+API_TOKEN = Path(os.environ.get('MAILBRIDGE_API_TOKEN_FILE', PROJECT / '.runtime/server.token'))
+ADDRESS = os.environ.get('MAILBRIDGE_IMAP_ACCOUNT', 'pilot-test@hymecymeyseh.fun').lower()
+IMAP_HOST = os.environ.get('MAILBRIDGE_IMAP_HOST', '127.0.0.1')
+IMAP_TLS_NAME = os.environ.get('MAILBRIDGE_IMAP_TLS_NAME', 'localhost')
+IMAP_PASSWORD_FILE = Path(os.environ.get('MAILBRIDGE_IMAP_PASSWORD_FILE', BASE / 'pilot-password'))
+IMAP_CA_FILE = Path(os.environ.get('MAILBRIDGE_IMAP_CA_FILE', BASE / 'certs/server.pem'))
+
+
+def configured_port(variable, default, minimum=1):
+    try:
+        value = int(os.environ.get(variable, default))
+    except (TypeError, ValueError):
+        raise RuntimeError(variable + ' must be an integer TCP port') from None
+    if not minimum <= value <= 65535:
+        raise RuntimeError(variable + f' must be between {minimum} and 65535')
+    return value
+
+
+IMAPS_PORT = configured_port('MAILBRIDGE_IMAPS_PORT', 19993)
+HTTP_PORT = configured_port('MAILBRIDGE_IMAP_API_PORT', 8789, minimum=1024)
 FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Projects')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
+ADDRESS_RE = re.compile(r'[a-z0-9._+\-]+@[a-z0-9.\-]+\Z')
 MAX_ATTACHMENTS = 16
 MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
 
 
 class LocalTLS(imaplib.IMAP4_SSL):
     def _create_socket(self, timeout):
-        sock = socket.create_connection(('127.0.0.1', self.port), timeout)
-        return self.ssl_context.wrap_socket(sock, server_hostname='localhost')
+        sock = socket.create_connection((IMAP_HOST, self.port), timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=IMAP_TLS_NAME)
 
 
 def connect_mailbox():
-    password = (BASE / 'pilot-password').read_text().strip()
-    context = ssl.create_default_context(cafile=str(BASE / 'certs/server.pem'))
+    password = IMAP_PASSWORD_FILE.read_text().strip()
+    context = ssl.create_default_context(cafile=str(IMAP_CA_FILE))
     client = LocalTLS('localhost', IMAPS_PORT, ssl_context=context, timeout=10)
     try:
         client.login(ADDRESS, password)
@@ -442,11 +462,30 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if not API_TOKEN.exists():
-        raise RuntimeError('Mailbridge sidecar API token is missing')
+    if not ADDRESS_RE.fullmatch(ADDRESS):
+        raise RuntimeError('MAILBRIDGE_IMAP_ACCOUNT must be a lowercase email address')
+    try:
+        if not ipaddress.ip_address(IMAP_HOST).is_loopback:
+            raise RuntimeError('MAILBRIDGE_IMAP_HOST must be a loopback address')
+    except ValueError:
+        raise RuntimeError('MAILBRIDGE_IMAP_HOST must be a loopback IP address') from None
+    if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}', IMAP_TLS_NAME):
+        raise RuntimeError('MAILBRIDGE_IMAP_TLS_NAME must be a DNS name')
+    if IMAPS_PORT == HTTP_PORT:
+        raise RuntimeError('IMAP and API ports must be different')
+    for path, label in ((API_TOKEN, 'API token'), (IMAP_PASSWORD_FILE, 'IMAP password'),
+                        (IMAP_CA_FILE, 'IMAP CA certificate')):
+        try:
+            info = path.lstat()
+        except OSError:
+            raise RuntimeError(label + ' file is unavailable') from None
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError(label + ' path must be a regular file')
+        if label != 'IMAP CA certificate' and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise RuntimeError(label + ' file must be owned by this user and private (0600)')
     server = ThreadingHTTPServer(('127.0.0.1', HTTP_PORT), Handler)
     print(f'Mailbridge IMAP adapter listening on 127.0.0.1:{HTTP_PORT} '
-          f'for disposable account {ADDRESS}', flush=True)
+          f'for configured account {ADDRESS}', flush=True)
     try:
         server.serve_forever()
     finally:
