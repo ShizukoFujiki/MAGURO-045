@@ -102,6 +102,14 @@ def fetch_raw(client, folder, uid):
     raise KeyError('Message not found')
 
 
+def mark_seen(client, folder, uid):
+    if client.select(folder)[0] != 'OK':
+        raise KeyError('Folder not found')
+    status, detail = client.uid('STORE', uid, '+FLAGS.SILENT', r'(\Seen)')
+    if status != 'OK':
+        raise RuntimeError('Dovecot could not update the read flag: ' + str(detail)[:120])
+
+
 def draft_location(client, draft_id):
     if client.select('Drafts')[0] != 'OK':
         raise RuntimeError('Dovecot Drafts folder is unavailable')
@@ -260,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/v1/health':
             data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly',
-                                                              'drafts']}).encode()
+                                                              'imap-seen', 'drafts']}).encode()
             self.respond(200, 'application/json', data)
             return
         client = None
@@ -327,7 +335,31 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self.error(401, 'Unauthorized')
             return
-        if urlsplit(self.path).path != '/v1/messages':
+        path = urlsplit(self.path).path
+        seen = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/seen', path)
+        if seen:
+            client = None
+            try:
+                client = connect_mailbox()
+                location = mailbox_index(client).get(seen.group(1))
+                if not location:
+                    self.error(404, 'Message not found')
+                    return
+                folder, _, uid = location
+                mark_seen(client, folder, uid)
+                self.respond(200, 'application/json', b'{"status":"seen"}')
+            except KeyError:
+                self.error(404, 'Message or folder not found')
+            except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
+                self.error(503, 'Dovecot could not update read state: ' + str(exc))
+            finally:
+                if client is not None:
+                    try:
+                        client.logout()
+                    except (imaplib.IMAP4.error, OSError):
+                        pass
+            return
+        if path != '/v1/messages':
             self.error(404, 'Not found')
             return
         try:

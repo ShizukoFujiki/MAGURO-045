@@ -174,6 +174,9 @@ class Client:
         for index, filename in enumerate(meta.get('attachments', [])):
             print(f'Attachment {index}: ' + safe(urllib.parse.unquote(filename)))
         body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
+        health = json.loads(self.request('GET', 'health'))
+        if 'imap-seen' in health.get('features', []):
+            self.request('POST', f'messages/{mid}/seen', b'')
         if not body.strip() and meta.get('attachments'):
             print('\n(No readable text body; download the listed attachments to view this message.)')
         else:
