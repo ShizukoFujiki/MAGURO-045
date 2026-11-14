@@ -113,10 +113,13 @@ single-consumer cutover or separate test archive is ready.
   Reproduce with `python3 tests/dovecot_sidecar_acceptance.py` and
   `python3 tests/imap_api_sidecar_acceptance.py`.
 - The adapter now exposes Dovecot MIME attachments through the Mailbridge API's
-  indexed attachment-list/download routes, up to 16 files and 16 MiB combined.
-  This is read-path compatibility only; the current terminal compose interface
-  still adds one attachment per draft, and draft updates append a replacement
-  version. The change is local and has not been run against the Dovecot pilot.
+  indexed attachment-list/download routes and accepts indexed uploads into
+  drafts, up to 16 files and 16 MiB combined. Updating a draft appends a newer
+  MIME snapshot and preserves its other attachments; this Dovecot build still
+  rejects the delete flag used to remove older versions. The terminal compose
+  command itself still accepts one attachment per draft. This does not yet add
+  inbound delivery into Dovecot's INBOX or connect the adapter to live accounts.
+  The changes are local and have not been run against the Dovecot pilot.
 - The test certificate is self-signed and all four pilot listeners are
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.

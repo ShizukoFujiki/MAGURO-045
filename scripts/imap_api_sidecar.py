@@ -111,16 +111,25 @@ def draft_location(client, draft_id):
     return rows[0].split()[-1].decode('ascii')
 
 
-def append_draft(client, draft_id, sender, recipient, subject, body, filename=None, attachment=None):
+def append_draft(client, draft_id, sender, recipient, subject, body, filename=None, attachment=None,
+                 attachments=None):
     message = EmailMessage(policy=policy.SMTP)
     message['From'] = sender
     message['To'] = recipient
     message['Subject'] = subject
     message['X-Mailbridge-Pilot-ID'] = draft_id
     message.set_content(body)
-    if attachment is not None:
-        message.add_attachment(attachment, maintype='application', subtype='octet-stream',
-                              filename=filename or 'attachment.bin')
+    if attachments is None:
+        attachments = [(filename or 'attachment.bin', attachment)] if attachment is not None else []
+    total = 0
+    if len(attachments) > MAX_ATTACHMENTS:
+        raise ValueError('Draft exceeds the 16 attachment API limit')
+    for name, payload in attachments:
+        total += len(payload)
+        if total > MAX_ATTACHMENT_BYTES:
+            raise ValueError('Draft exceeds the 16 MiB combined attachment API limit')
+        message.add_attachment(payload, maintype='application', subtype='octet-stream',
+                               filename=name or 'attachment.bin')
     # The folder is the draft state; the bundled Dovecot build rejects \Draft as
     # an APPEND system flag, so do not set a flag it does not support.
     status, detail = client.append('Drafts', None, None, message.as_bytes())
@@ -128,21 +137,22 @@ def append_draft(client, draft_id, sender, recipient, subject, body, filename=No
         raise RuntimeError('Dovecot refused draft append: ' + str(detail)[:160])
 
 
-def replace_draft_attachment(client, draft_id, attachment, filename):
+def replace_draft_attachment(client, draft_id, index, attachment, filename):
     uid = draft_location(client, draft_id)
     if uid is None:
         raise KeyError('Draft not found')
     raw, _ = fetch_raw(client, 'Drafts', uid)
     original = BytesParser(policy=policy.default).parsebytes(raw)
-    body = ''
-    for part in original.walk():
-        if part.is_multipart() or part.get_filename() or part.get_content_disposition() == 'attachment':
-            continue
-        if part.get_content_type() == 'text/plain':
-            body = str(part.get_content())
-            break
+    _, body_bytes, attachments = parse_message(raw)
+    body = body_bytes.decode('utf-8', errors='replace')
+    if index < len(attachments):
+        attachments[index] = (filename or attachments[index][0], attachment)
+    elif index == len(attachments) and index < MAX_ATTACHMENTS:
+        attachments.append((filename or 'attachment.bin', attachment))
+    else:
+        raise KeyError('Attachment index is out of sequence')
     append_draft(client, draft_id, str(original['From']), str(original['To']),
-                 str(original['Subject']), body, filename, attachment)
+                 str(original['Subject']), body, attachments=attachments)
     # This pilot Dovecot build rejects the standard Deleted system flag. Keep
     # the prior version in Drafts; mailbox_index returns the newest UID for the
     # stable pilot ID, so readers see the replacement without destructive IMAP
@@ -350,8 +360,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self.error(401, 'Unauthorized')
             return
-        match = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/attachment', urlsplit(self.path).path)
-        if not match:
+        path = urlsplit(self.path).path
+        match = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/attachment', path)
+        indexed = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/attachments/([0-9]{1,6})', path)
+        if not match and not indexed:
             self.error(404, 'Not found')
             return
         try:
@@ -364,9 +376,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(filename) > 255:
                 self.error(400, 'Attachment filename exceeds limit')
                 return
+            draft_id = match.group(1) if match else indexed.group(1)
+            index = 0 if match else int(indexed.group(2))
+            if index >= MAX_ATTACHMENTS:
+                self.error(413, 'Attachment index exceeds the 16 attachment API limit')
+                return
             client = connect_mailbox()
             try:
-                replace_draft_attachment(client, match.group(1), attachment, filename)
+                replace_draft_attachment(client, draft_id, index, attachment, filename)
             finally:
                 client.logout()
             self.respond(200, 'application/json', b'{"status":"saved"}')
