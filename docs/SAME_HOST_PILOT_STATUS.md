@@ -124,6 +124,29 @@ on the history window and a spam-scoring design. Confirm a single shared-archive
 consumer before any acknowledgment or cutover. The existing Postfix listener
 and production mail path remain unchanged.
 
+## Spam-score header provenance review — 2026-11-14
+
+- A metadata-only inspection of the 28-message private pilot spool found one
+  `X-CF-SpamH-Score` in 26 messages and none in 2. In each of the 26 messages,
+  it appears immediately after the unique `Authentication-Results` header for
+  `mx.cloudflare.net`; it precedes the sender's DKIM signature. This placement
+  is consistent across the sample and suggests a gateway-added field, but does
+  not establish its source by itself.
+- Cloudflare's public Email Routing handler documentation describes its trusted
+  `mx.cloudflare.net` authentication result, but does not document
+  `X-CF-SpamH-Score`. Its public spam-filter example is an optional custom
+  Worker classifier which adds a different `X-Spam-Score` header. The current
+  Mailbridge Worker does not assign either header.
+- Therefore the local numeric score threshold is an observed heuristic, not a
+  verified Cloudflare spam verdict. Do not describe it as provider-backed or
+  extend its trust to new message sources until Cloudflare confirms the header
+  contract or the inbound Worker stores a score in separately trusted archive
+  metadata. The two messages without the field remain held. The 23 messages
+  already copied to the isolated sidecar remain there, unacknowledged in shared
+  KV; this review did not alter their screening or the production store.
+- References: [Cloudflare authentication results](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/)
+  and [Cloudflare's optional spam-filter Worker example](https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/).
+
 To stop the pilot without affecting the existing service:
 
 ```sh
