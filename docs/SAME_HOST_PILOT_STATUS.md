@@ -119,9 +119,9 @@ single-consumer cutover or separate test archive is ready.
   rejects the delete flag used to remove older versions. The terminal compose
   command itself still accepts one attachment per draft. This does not yet add
   inbound delivery into Dovecot's INBOX or connect the adapter to live accounts.
-  Terminal reads now use an advertised adapter capability to set IMAP `\\Seen`,
-  so read state can be shared with standard IMAP clients. The changes are local
-  and have not been run against the Dovecot pilot.
+  The adapter exposes Dovecot's `\\Seen` flag; terminal listings show read state,
+  and opening a message sets `\\Seen` so the change can sync with standard IMAP
+  clients. The changes are local and have not been run against the Dovecot pilot.
 - The test certificate is self-signed and all four pilot listeners are
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.

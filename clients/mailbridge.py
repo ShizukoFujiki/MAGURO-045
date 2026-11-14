@@ -152,7 +152,9 @@ class Client:
             subject = urllib.parse.unquote(row['subject']) or '(no subject)'
             count = len(row.get('attachments', []))
             marker = f' [{count} file' + ('s]' if count != 1 else ']') if count else ''
-            print(safe(f"{i:3}  {date}  {row['from']} -> {row['to']}  {subject}{marker}"))
+            read_state = (' [unread]' if row.get('seen') is False else
+                          ' [read]' if row.get('seen') is True else '')
+            print(safe(f"{i:3}  {date}{read_state}  {row['from']} -> {row['to']}  {subject}{marker}"))
             print('     ' + row['id'])
         if not rows:
             print('No messages.')

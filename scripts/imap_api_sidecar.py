@@ -110,6 +110,21 @@ def mark_seen(client, folder, uid):
         raise RuntimeError('Dovecot could not update the read flag: ' + str(detail)[:120])
 
 
+def is_seen(client, folder, uid):
+    if client.select(folder, readonly=True)[0] != 'OK':
+        raise KeyError('Folder not found')
+    status, rows = client.uid('FETCH', uid, '(FLAGS)')
+    if status != 'OK':
+        raise RuntimeError('Dovecot could not read message flags')
+    for row in rows:
+        value = row[0] if isinstance(row, tuple) else row
+        if isinstance(value, bytes):
+            match = re.search(rb'\bFLAGS\s+\(([^)]*)\)', value)
+            if match:
+                return b'\\Seen' in match.group(1).split()
+    raise RuntimeError('Dovecot returned no message flags')
+
+
 def draft_location(client, draft_id):
     if client.select('Drafts')[0] != 'OK':
         raise RuntimeError('Dovecot Drafts folder is unavailable')
@@ -297,6 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             raw, _ = fetch_raw(client, folder, uid)
             metadata, body, attachments = parse_message(raw)
             metadata['folder'] = folder
+            metadata['seen'] = is_seen(client, folder, uid)
             if resource == 'metadata':
                 self.respond(200, 'application/json', json.dumps(metadata).encode())
             elif resource == 'attachments':
