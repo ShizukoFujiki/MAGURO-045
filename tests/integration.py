@@ -234,6 +234,22 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
             bot.download(multi_id, downloaded_multi, attachment_index=1)
         assert downloaded_multi.read_bytes() == b'second'
         before_retry = json.loads(request('GET', '/v1/messages')[1])
+        image_only = (b'From: sender@example.net\r\nTo: codex@hymecymeyseh.fun\r\n'
+                      b'Subject: Inline image only\r\nContent-Type: multipart/mixed; boundary="img"\r\n\r\n'
+                      b'--img\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n \r\n'
+                      b'--img\r\nContent-Type: image/png\r\n'
+                      b'Content-Disposition: inline; filename="logo.png"\r\n'
+                      b'Content-Transfer-Encoding: base64\r\n\r\ncG5nLWJ5dGVz\r\n--img--\r\n')
+        image_path = Path(tmp) / 'attachment-only.eml'
+        image_path.write_bytes(image_only)
+        image_id = import_message(image_path, bot.address, api_url, TOKEN)
+        assert request('GET', f'/v1/messages/{image_id}')[1] == b''
+        assert json.loads(request('GET', f'/v1/messages/{image_id}/attachments')[1]) == ['logo.png']
+        assert request('GET', f'/v1/messages/{image_id}/attachments/0')[1] == b'png-bytes'
+        with redirect_stdout(io.StringIO()) as shown:
+            bot.read(image_id)
+        assert 'No readable text body' in shown.getvalue()
+        before_retry = json.loads(request('GET', '/v1/messages')[1])
         archive_key = 'pending/' + review_path.name
         def ack(dry_run=False, message_id=imported):
             return acknowledge(fake_kv, review_path, message_id, api_url, TOKEN, dry_run)

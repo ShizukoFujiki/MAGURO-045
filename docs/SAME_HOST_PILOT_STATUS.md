@@ -56,17 +56,27 @@ single-consumer cutover or separate test archive is ready.
   imported filenames and downloads a selected zero-based index. The old
   single-attachment endpoint remains compatible, and outbound Postfix MIME
   submission includes every indexed file.
+- A follow-up diagnosis separated attachment-only mail from header-decoding
+  failures. Fifteen messages had empty text parts and image-only HTML, with one
+  or two named inline PNGs. Authenticated attachment-only messages can now be
+  stored with an empty body and their files preserved. The importer also accepts
+  standard `multipart/related` with named attachments; unnamed unsupported parts
+  remain held. Two invalid UTF-8 encoded subjects now display replacement
+  characters while the archived raw message remains unchanged.
 - Synthetic integration covers importing two attachments, exact byte readback,
   terminal listing/download, verified acknowledgment, retry behavior, and the
   legacy single-attachment path. `make`, `python3 tests/integration.py`, Python
   compilation and `git diff --check` passed. No real message was imported or
   acknowledged during those automated tests, and no email was sent.
-- After the feature passed, a read-only refresh of the shared archive confirmed
-  3 eligible and 25 held messages, with zero existing receipts/errors. The 3
-  eligible messages were copied to the isolated sidecar and their stored bodies,
-  attachment names and attachment bytes were verified against the private spool.
+- Read-only archive refreshes found 3 eligible / 25 held after multi-attachment
+  support, then 5 / 23 after malformed-subject handling, and finally 21 / 7
+  after attachment-only and `multipart/related` support. The latest refresh had
+  zero errors or existing receipts. Remaining holds: 3 historical; 2 with SPF
+  and DMARC passing but no aligned passing DKIM result; 2 with no spam-score
+  header. All 21 eligible messages were copied to the isolated sidecar and
+  their bodies, attachment names and bytes verified against the private spool.
   No shared acknowledgment receipts were written, so the existing consumer can
-  still process these messages. The production store was untouched.
+  still process them. The production store was untouched.
 - The sidecar service was restarted to load the committed code and its health
   endpoint returned `status: ok` on port 8788. The original port 8787 service
   was not targeted.
@@ -105,10 +115,11 @@ single-consumer cutover or separate test archive is ready.
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.
 
-The next milestone for the primary copy is to revalidate the saved inbound
-spool against the updated importer, then decide which eligible real messages
-may be imported without a competing consumer. After that, verify normal mailbox
-flows on the isolated copy before considering app-client protocols. The existing
+The next milestone for the primary copy is to review the seven remaining holds
+with their operators: three historical messages, two without an aligned DKIM
+pass despite SPF and DMARC passes, and two missing the spam-score header. Keep
+them held unless the source evidence supports a safe policy decision. Confirm a
+single shared-archive consumer before any acknowledgment or cutover. The existing
 Postfix listener and production mail path remain unchanged.
 
 To stop the pilot without affecting the existing service:

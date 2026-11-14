@@ -174,7 +174,10 @@ class Client:
         for index, filename in enumerate(meta.get('attachments', [])):
             print(f'Attachment {index}: ' + safe(urllib.parse.unquote(filename)))
         body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
-        print('\n' + safe(body))
+        if not body.strip() and meta.get('attachments'):
+            print('\n(No readable text body; download the listed attachments to view this message.)')
+        else:
+            print('\n' + safe(body))
         self.links = message_links(body)
         self.last_read = mid
         if self.links:

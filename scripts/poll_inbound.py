@@ -159,13 +159,19 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
                 if sender_policy == 'allowlist':
                     return 'attachment-review'
                 continue
-            if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
+            if part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'multipart/related', 'text/plain', 'text/html'):
                 return 'unsupported-content-review'
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
-        if not parsed['body'].strip():
+        if not parsed['body'].strip() and not parsed['attachments']:
             return 'no-plain-text-body'
         return 'eligible'
-    except (ValueError, TypeError, AttributeError, IndexError, UnicodeError):
+    except UnicodeError:
+        return 'malformed-encoded-content'
+    except ValueError as exc:
+        if str(exc) == 'Message has no readable text body; left unimported':
+            return 'no-readable-text-body'
+        return 'malformed-message-or-metadata'
+    except (TypeError, AttributeError, IndexError):
         return 'malformed-message-or-metadata'
 
 

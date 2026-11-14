@@ -42,14 +42,23 @@ are rejected. Attachments remain held in allowlist mode.
   in allowlist mode. Score 2 was observed on authenticated Claude sign-in emails.
   This is a local admission
   rule, not a malware verdict; missing or other scores go to review.
-- Parseable MIME with a nonempty readable text body. HTML-only email is converted
-  to inert text without loading remote content; scripts, styles, and document
-  head content are omitted. An existing nonempty plain-text body takes priority.
+- Parseable MIME with readable text or at least one attachment that can be
+  preserved. HTML-only email is converted to inert text without loading remote
+  content; scripts, styles, and document head content are omitted. An existing
+  nonempty plain-text body takes priority. Authenticated attachment-only email
+  is stored with an empty body and its original named files; messages with neither
+  readable text nor attachments remain held.
   In authenticated mode, up to 16 attachments (16 MiB combined) may be stored
   without being opened or executed. More attachments or larger combined payloads
   go to review. In allowlist mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
   multipart alternatives is not rendered; text conversion is used only when the
   plain-text body is absent or empty.
+
+When a message has neither readable text nor attachments, the screening record
+reports `no-readable-text-body`. Invalid encoded header bytes are replaced for display
+while the original `.eml` remains unchanged; unrelated Unicode decoding errors
+remain held as `malformed-encoded-content`. Other parser or metadata failures
+remain `malformed-message-or-metadata`.
 
 The trust boundary is the configured private KV archive populated only by the
 Cloudflare routing Worker. The poller re-fetches envelope metadata and compares

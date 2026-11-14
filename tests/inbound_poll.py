@@ -31,6 +31,46 @@ class Screening(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(self.check(), 'eligible')
 
+    def test_malformed_encoded_subject_is_replaced_without_holding_body(self):
+        raw = RAW.replace(b'Subject: Poll test', b'Subject: =?utf-8?B?/w==?=')
+        self.assertEqual(self.check(raw), 'eligible')
+        self.assertIn('\ufffd', parse_eml(raw, META['envelopeTo'])['subject'])
+
+    def test_no_readable_text_has_specific_hold_reason(self):
+        raw = RAW.split(b'Hello from')[0]
+        self.assertEqual(self.check(raw), 'no-readable-text-body')
+
+    def test_authenticated_attachment_only_message_is_preserved(self):
+        headers = RAW.split(b'\r\n\r\nHello from')[0].replace(
+            b'Content-Type: text/plain; charset=utf-8',
+            b'Content-Type: multipart/mixed; boundary="pilot"')
+        raw = (headers + b'\r\n\r\n--pilot\r\n'
+               b'Content-Type: text/plain; charset=utf-8\r\n\r\n \r\n'
+               b'--pilot\r\nContent-Type: image/png\r\n'
+               b'Content-Disposition: inline; filename="logo.png"\r\n'
+               b'Content-Transfer-Encoding: base64\r\n\r\ncG5nLWJ5dGVz\r\n--pilot--\r\n')
+        parsed = parse_eml(raw, META['envelopeTo'])
+        self.assertFalse(parsed['body'].strip())
+        self.assertEqual(parsed['attachments'], [('logo.png', b'png-bytes')])
+        reason = screen(raw, META, set(), SINCE, sender_policy='authenticated')
+        self.assertEqual(reason, 'eligible')
+
+    def test_authenticated_related_html_and_named_files_are_preserved(self):
+        headers = RAW.split(b'\r\n\r\nHello from')[0].replace(
+            b'Content-Type: text/plain; charset=utf-8',
+            b'Content-Type: multipart/related; boundary="related"')
+        raw = (headers + b'\r\n\r\n--related\r\n'
+               b'Content-Type: text/html; charset=utf-8\r\n\r\n<p>Notice</p>\r\n'
+               b'--related\r\nContent-Type: image/png\r\n'
+               b'Content-Disposition: inline; filename="logo.png"\r\n'
+               b'Content-Transfer-Encoding: base64\r\n\r\ncG5nLWJ5dGVz\r\n'
+               b'--related\r\nContent-Type: application/pdf\r\n'
+               b'Content-Disposition: attachment; filename="notice.pdf"\r\n'
+               b'Content-Transfer-Encoding: base64\r\n\r\nUERGLWRhdGE=\r\n--related--\r\n')
+        parsed = parse_eml(raw, META['envelopeTo'])
+        self.assertEqual(parsed['attachments'], [('logo.png', b'png-bytes'), ('notice.pdf', b'PDF-data')])
+        self.assertEqual(screen(raw, META, set(), SINCE, sender_policy='authenticated'), 'eligible')
+
     def test_authenticated_senders(self):
         envelope = 'bounce+token@relay.vendor.net'
         raw = RAW.replace(b'smtp.mailfrom=sender@example.net', ('smtp.mailfrom=' + envelope).encode())
@@ -45,7 +85,7 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')), 'eligible')
         self.assertNotEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
         attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
-        self.assertNotEqual(check(attached), 'eligible')  # No readable message body.
+        self.assertEqual(check(attached), 'eligible')  # Preserved attachment, empty text body.
 
     def test_gateway_dkim_identity(self):
         raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net')

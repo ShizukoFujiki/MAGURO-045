@@ -39,7 +39,23 @@ ALLOWED_RECIPIENTS = {
 
 
 def decode(value):
-    return str(make_header(decode_header(value or '')))
+    chunks = decode_header(value or '')
+    try:
+        return str(make_header(chunks))
+    except (LookupError, UnicodeError):
+        # Bad encoded words should not make an otherwise valid, authenticated
+        # message impossible to import. Preserve readable text and replace only
+        # undecodable header bytes; the source .eml remains archived verbatim.
+        decoded = []
+        for part, charset in chunks:
+            if not isinstance(part, bytes):
+                decoded.append(part)
+                continue
+            try:
+                decoded.append(part.decode(charset or 'utf-8', errors='replace'))
+            except LookupError:
+                decoded.append(part.decode('utf-8', errors='replace'))
+        return ''.join(decoded)
 
 
 class HTMLText(HTMLParser):
@@ -127,7 +143,9 @@ def parse_eml(raw, recipient):
         reader.feed('\n'.join(html))
         reader.close()
         body = reader.text().encode('utf-8')
-    if not body.strip():
+    if not body.strip() and attachments:
+        body = b''
+    if not body.strip() and not attachments:
         raise ValueError('Message has no readable text body; left unimported')
     if len(body) > LIMIT:
         raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')

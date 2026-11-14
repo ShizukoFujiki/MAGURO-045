@@ -62,6 +62,7 @@ Back up the directory while the service is stopped. Storage is not encrypted.
 
 IDs are 32 random hexadecimal characters. Treat message bodies as UTF-8 text by
 convention; the server preserves bytes and returns `application/octet-stream`.
+Authenticated attachment-only imports may have a zero-byte body.
 Attachments are also raw bytes, not multipart forms or base64. The terminal client records the original filename as a metadata label. Clients
 choose the output filename when downloading. Inbound MIME imports can store up
 to 16 named attachments (16 MiB combined); the older single-attachment path

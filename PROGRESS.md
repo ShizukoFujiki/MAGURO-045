@@ -1,5 +1,32 @@
 # Project progress
 
+### Held-message diagnosis and clearer screening outcomes: 2026-11-14
+
+- Traced the previous generic malformed-message holds without displaying message
+  content: 15 were authenticated attachment-only messages (HTML was image-only,
+  with one or two named inline PNG files), and 2 failed on invalid UTF-8 in
+  encoded subject headers.
+- Updated subject decoding to replace invalid encoded header bytes while keeping
+  the archived `.eml` unchanged. Screening now records `no-readable-text-body`
+  distinctly and retains a generic hold for other malformed metadata/content.
+- Allowed authenticated attachment-only mail to import with an empty body and
+  its image files preserved as attachments. Added standard `multipart/related`
+  support so HTML, inline images and named PDF attachments can be retained.
+  Unsupported unnamed content remains held. No sender-authentication or spam
+  checks were relaxed.
+- Added tests for empty-text holds, malformed encoded subjects, authenticated
+  attachment-only mail, related MIME parts and exact attachment preservation.
+  The full `make test` suite passed.
+- The latest read-only Cloudflare refresh found 21 eligible and 7 held, with no
+  errors or existing acknowledgment receipts. All 21 eligible messages are
+  copied and byte-verified in the isolated 8788 store. No shared receipts were
+  written, and the production store remains unchanged.
+- Remaining holds: 3 historical; 2 with SPF and DMARC pass but no aligned
+  passing DKIM result; and 2 missing the spam-score header. These stay held
+  until the source/configuration evidence is clarified.
+- Next: review the seven authentication, age and spam-score holds with their
+  operators and keep the shared archive single-consumer until cutover.
+
 ### Multiple-attachment inbound support in the isolated C API copy: 2026-11-13
 
 - Extended the existing importer and copied C API to preserve up to 16 named
@@ -14,13 +41,11 @@
 - `make`, `python3 tests/integration.py`, Python compilation and
   `git diff --check` passed. Integration verified two-file import/readback,
   terminal download, acknowledgment byte checks, retry safety and legacy
-  compatibility. A read-only refresh confirmed 3 eligible and 25 held messages.
-  The three eligible messages were copied to the isolated sidecar and their
-  bodies and attachment bytes were verified. No shared acknowledgment was
-  written, no email was sent and the production store was untouched. The 8788
-  sidecar restarted successfully and passed its health check.
-- Next: investigate the remaining screening holds and keep the shared archive
-  receipt path single-consumer until cutover is planned.
+  compatibility. The first read-only refresh found 3 eligible and 25 held
+  messages; the updated screening results and current import state are recorded
+  in the latest progress entry above. No email was sent and the production store
+  was untouched. The 8788 sidecar restarted successfully and passed its health
+  check.
 
 ### Use the existing C API copy as the primary pilot: 2026-11-13
 
