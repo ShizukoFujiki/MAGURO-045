@@ -21,6 +21,9 @@
   errors or existing acknowledgment receipts. All 21 eligible messages are
   copied and byte-verified in the isolated 8788 store. No shared receipts were
   written, and the production store remains unchanged.
+- Verified all 21 messages through the normal terminal client: they appeared in
+  the expected five recipient inboxes and each opened successfully. Message
+  content was not written to logs or command output.
 - Remaining holds: three messages arrived October 4, 5 and 6, before the
   configured October 8 cutoff; two have SPF and DMARC passes but no aligned
   passing DKIM signature; and two lack the Cloudflare spam-score header. These

@@ -75,8 +75,9 @@ single-consumer cutover or separate test archive is ready.
   and DMARC passing but no aligned passing DKIM result; 2 with no spam-score
   header. All 21 eligible messages were copied to the isolated sidecar and
   their bodies, attachment names and bytes verified against the private spool.
-  No shared acknowledgment receipts were written, so the existing consumer can
-  still process them. The production store was untouched.
+  The normal terminal client showed them in the expected five recipient inboxes
+  and opened all 21. No shared acknowledgment receipts were written, so the
+  existing consumer can still process them. The production store was untouched.
 - The sidecar service was restarted to load the committed code and its health
   endpoint returned `status: ok` on port 8788. The original port 8787 service
   was not targeted.
