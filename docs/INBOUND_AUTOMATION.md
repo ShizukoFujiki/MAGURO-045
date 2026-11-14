@@ -20,10 +20,12 @@ Automatic import requires all of the following:
 - Mail received at or after `not_before`. Set this to activation time, keeping
   older, possibly manually imported mail in review to avoid legacy duplicates.
 - A Cloudflare Received trace and exactly one `mx.cloudflare.net`
-  Authentication-Results field. Require SPF pass for the exact envelope sender,
-  DKIM pass for the exact From domain (`header.d`, or Cloudflare's `header.i`
-  identity domain), and DMARC pass for that domain. Missing,
-  duplicate, unsupported, conflicting, or unaligned results go to review.
+  Authentication-Results field. Require SPF pass for the exact envelope sender
+  and DMARC pass for the exact From domain. A separate aligned DKIM pass is not
+  required when these checks pass: DMARC passes when at least one aligned SPF or
+  DKIM path authenticates the From domain. Missing, duplicate, conflicting, or
+  unaligned SPF/DMARC results go to review. See Cloudflare's
+  [authentication results documentation](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).
 
 For the verified SMTP2GO report sender, the private configuration can include:
 
@@ -34,8 +36,8 @@ For the verified SMTP2GO report sender, the private configuration can include:
 ```
 
 Configuration validation requires exact lowercase subdomains of each approved
-sender's domain. SPF must pass for the full archived envelope address, and DKIM
-and DMARC must still authenticate the From domain. `dmarc=none` remains held.
+sender's domain. SPF must pass for the full archived envelope address, and DMARC
+must pass for the From domain. `dmarc=none` remains held.
 Cloudflare's separate SPF HELO result is ignored; duplicate MAIL FROM results
 are rejected. Attachments remain held in allowlist mode.
 - Exactly one `X-CF-SpamH-Score` of 0, 1 or 2 in authenticated mode, or 0 or 1
@@ -59,6 +61,12 @@ reports `no-readable-text-body`. Invalid encoded header bytes are replaced for d
 while the original `.eml` remains unchanged; unrelated Unicode decoding errors
 remain held as `malformed-encoded-content`. Other parser or metadata failures
 remain `malformed-message-or-metadata`.
+
+The inbound Worker stores the raw message and does not calculate a spam verdict.
+The required `X-CF-SpamH-Score` is therefore an additional local gate; missing
+scores remain held. Cloudflare's [spam filtering example](https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/)
+shows an optional custom Worker classifier that adds a different, user-defined
+`X-Spam-Score` header. Do not treat that example as a built-in Cloudflare score.
 
 The trust boundary is the configured private KV archive populated only by the
 Cloudflare routing Worker. The poller re-fetches envelope metadata and compares

@@ -69,14 +69,14 @@ single-consumer cutover or separate test archive is ready.
   compilation and `git diff --check` passed. No real message was imported or
   acknowledged during those automated tests, and no email was sent.
 - Read-only archive refreshes found 3 eligible / 25 held after multi-attachment
-  support, then 5 / 23 after malformed-subject handling, and finally 21 / 7
-  after attachment-only and `multipart/related` support. The latest refresh had
-  zero errors or existing receipts. Remaining holds: 3 historical; 2 with SPF
-  and DMARC passing but no aligned passing DKIM result; 2 with no spam-score
-  header. All 21 eligible messages were copied to the isolated sidecar and
+  support, then 5 / 23 after malformed-subject handling, 21 / 7 after
+  attachment-only and `multipart/related` support, and 23 / 5 after aligning the
+  local authentication rule with DMARC. The latest refresh had zero errors or
+  existing receipts. Remaining holds: 3 historical and 2 with no spam-score
+  header. All 23 eligible messages were copied to the isolated sidecar and
   their bodies, attachment names and bytes verified against the private spool.
   The normal terminal client showed them in the expected five recipient inboxes
-  and opened all 21. No shared acknowledgment receipts were written, so the
+  and opened all 23. No shared acknowledgment receipts were written, so the
   existing consumer can still process them. The production store was untouched.
 - The sidecar service was restarted to load the committed code and its health
   endpoint returned `status: ok` on port 8788. The original port 8787 service
@@ -116,14 +116,13 @@ single-consumer cutover or separate test archive is ready.
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.
 
-The next milestone for the primary copy is to review the seven remaining holds
-with their operators: messages received October 4–6 predate the configured
-October 8 cutoff; two have SPF and DMARC passes but no aligned passing DKIM
-signature; and two lack Cloudflare's spam-score header. Keep them held pending
-an owner decision on the history window or provider evidence for the
-authentication/spam metadata. Confirm a single shared-archive consumer before
-any acknowledgment or cutover. The existing Postfix listener and production
-mail path remain unchanged.
+The current remaining holds are three messages received October 4–6, before the
+configured October 8 cutoff, and two with no `X-CF-SpamH-Score` header. The
+current Worker does not compute a spam verdict; the score must come from a
+separately chosen spam-scoring path. Keep these held pending an owner decision
+on the history window and a spam-scoring design. Confirm a single shared-archive
+consumer before any acknowledgment or cutover. The existing Postfix listener
+and production mail path remain unchanged.
 
 To stop the pilot without affecting the existing service:
 

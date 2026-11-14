@@ -79,11 +79,12 @@ class Screening(unittest.TestCase):
             return screen(source, metadata, set(), SINCE, sender_policy='authenticated')
         self.assertEqual(check(), 'eligible')
         self.assertEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
-        for method in (b'dkim', b'dmarc', b'spf'):
+        for method in (b'dmarc', b'spf'):
             self.assertNotEqual(check(raw.replace(method + b'=pass', method + b'=fail')), 'eligible')
+        self.assertEqual(check(raw.replace(b'dkim=pass', b'dkim=fail')), 'eligible')
         self.assertNotEqual(check(metadata={**meta, 'envelopeFrom': 'other@relay.vendor.net'}), 'eligible')
         self.assertNotEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')), 'eligible')
-        self.assertNotEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
+        self.assertEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
         attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
         self.assertEqual(check(attached), 'eligible')  # Preserved attachment, empty text body.
 
@@ -93,7 +94,7 @@ class Screening(unittest.TestCase):
         for identity in (b'@example.net.evil', b'@other.net', b'@@example.net',
                          b'@example.net header.i=@example.net',
                          b'@example.net header.d=other.net'):
-            self.assertNotEqual(self.check(raw.replace(b'@example.net;', identity + b';')), 'eligible')
+            self.assertEqual(self.check(raw.replace(b'@example.net;', identity + b';')), 'eligible')
         self.assertEqual(self.check(RAW.replace(b'header.d=example.net',
                                                b'header.d=example.net header.i=@example.net')), 'eligible')
 
@@ -109,7 +110,7 @@ class Screening(unittest.TestCase):
                 self.assertNotEqual(self.check(raw.replace(b'spf=pass', b'spf=fail')), 'eligible')
         raw = RAW.replace(b'dkim=pass header.d=example.net;',
                           b'dkim=pass header.d=relay.net; dkim=fail header.i=@example.net;')
-        self.assertNotEqual(self.check(raw), 'eligible')
+        self.assertEqual(self.check(raw), 'eligible')
 
     def test_relay_return_path(self):
         envelope = 'bounce.test=key@em123.example.net'
@@ -124,14 +125,14 @@ class Screening(unittest.TestCase):
         for bad in ('bounce@em123.example.net.evil', 'bounce@other.example.net', 'bad@@em123.example.net'):
             self.assertEqual(check(metadata={**META, 'envelopeFrom': bad}), 'sender-not-allowed')
         self.assertNotEqual(check(source=raw.replace(envelope.encode(), b'other@em123.example.net')), 'eligible')
-        for method in (b'spf', b'dkim', b'dmarc'):
+        for method in (b'spf', b'dmarc'):
             for result in (b'none', b'fail', b'pass.evil'):
                 self.assertNotEqual(check(source=raw.replace(method + b'=pass', method + b'=' + result)), 'eligible')
         self.assertNotEqual(check(source=raw.replace(b'From: sender@example.net', b'From: other@example.net')), 'eligible')
         self.assertEqual(check(source=raw.replace(b'Content-Type:',
                             b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'attachment-review')
         self.assertNotEqual(check(source=raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
-        self.assertNotEqual(check(source=raw.replace(b'dkim=pass', b'dkim=pass; dkim=pass')), 'eligible')
+        self.assertEqual(check(source=raw.replace(b'dkim=pass', b'dkim=pass; dkim=pass')), 'eligible')
 
     def test_return_path_configuration(self):
         validate_return_path_domains({'sender@example.net': ['em123.example.net']}, SENDERS)
@@ -146,17 +147,18 @@ class Screening(unittest.TestCase):
                 validate_return_path_domains(mapping, SENDERS)
 
     def test_authentication(self):
-        for method in (b'dkim', b'dmarc', b'spf'):
+        for method in (b'dmarc', b'spf'):
             for result in (b'fail', b'none', b'pass.evil'):
                 with self.subTest(method=method, result=result):
                     self.assertNotEqual(self.check(RAW.replace(method + b'=pass', method + b'=' + result)), 'eligible')
-        for prop in (b'header.d=example.net', b'header.from=example.net', b'smtp.mailfrom=sender@example.net'):
+        self.assertEqual(self.check(RAW.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
+        for prop in (b'header.from=example.net', b'smtp.mailfrom=sender@example.net'):
             self.assertNotEqual(self.check(RAW.replace(prop, prop + b'.evil')), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'mx.cloudflare.net;', b'evil.example;')), 'eligible')
         forged = b'Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass; spf=pass\r\n'
         self.assertNotEqual(self.check(forged + RAW), 'eligible')
-        self.assertNotEqual(self.check(RAW.replace(b'dkim=pass', b'dkim=fail; dkim=pass')), 'eligible')
-        self.assertNotEqual(self.check(RAW.replace(b'dkim=pass', b'dkim=fail (dkim=pass)')), 'eligible')
+        self.assertEqual(self.check(RAW.replace(b'dkim=pass', b'dkim=fail; dkim=pass')), 'eligible')
+        self.assertEqual(self.check(RAW.replace(b'dkim=pass', b'dkim=fail (dkim=pass)')), 'eligible')
 
     def test_identity(self):
         self.assertNotEqual(self.check(senders=set()), 'eligible')
@@ -164,6 +166,12 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(self.check(meta={**META, 'envelopeTo': 'other@example.net'}), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'From: sender', b'From: other@example.net\r\nFrom: sender')), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'From: sender@example.net', b'From: sender@example.net, other@example.net')), 'eligible')
+
+    def test_cloudflare_dmarc_and_exact_envelope_spf_allow_unaligned_dkim(self):
+        raw = RAW.replace(b'header.d=example.net', b'header.d=relay.example.org')
+        self.assertEqual(self.check(raw), 'eligible')
+        self.assertNotEqual(self.check(raw.replace(b'dmarc=pass', b'dmarc=fail')), 'eligible')
+        self.assertNotEqual(self.check(raw.replace(b'spf=pass', b'spf=fail')), 'eligible')
 
     def test_hold(self):
         for score in (b'2', b'99', b'nan', b'1\r\nX-CF-SpamH-Score: 1', b''):

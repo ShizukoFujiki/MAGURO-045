@@ -1,5 +1,29 @@
 # Project progress
 
+### Align inbound authentication with Cloudflare DMARC results: 2026-11-14
+
+- Reviewed Cloudflare's current Email Routing documentation and compared it to
+  the two held authentication records. Both had exact-envelope SPF pass and
+  DMARC pass, but no aligned DKIM pass. The previous local policy redundantly
+  required all three, stricter than DMARC's aligned SPF-or-DKIM model.
+- Updated screening to require the trusted Cloudflare DMARC pass for the exact
+  From domain plus SPF pass for the exact archived envelope. Authentication
+  tests now cover either DKIM result when both required checks pass, and still
+  hold any SPF or DMARC failure.
+- Cloudflare's spam-filter docs show scoring as an optional custom Worker
+  classifier. The current inbound Worker stores raw mail and does not calculate
+  a spam verdict. The two messages with no score header therefore remain held;
+  no score requirement was relaxed.
+- A read-only refresh found 23 eligible and 5 held, with no errors or existing
+  receipts. All 23 eligible messages are copied and byte-verified in the
+  isolated 8788 store; shared receipts and production remain unchanged. The
+  remaining holds are 3 pre-cutoff messages and 2 missing spam-score headers.
+- The normal terminal client listed and opened all 23 messages across five
+  recipient inboxes; output contained aggregate counts only.
+- Full `make test`, Python compilation and `git diff --check` passed.
+- Next: decide whether to include messages before the October 8 cutoff and
+  choose a spam-scoring path before considering the two missing-score messages.
+
 ### Held-message diagnosis and clearer screening outcomes: 2026-11-14
 
 - Traced the previous generic malformed-message holds without displaying message

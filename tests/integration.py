@@ -393,9 +393,9 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert poll()['processed'] == 1
         assert poll_path.with_suffix('.ack.json').exists()
         assert poll_kv.writes == 1
-        # Altered local mail and unauthenticated mail never reach the inbox.
+        # Altered local mail and DMARC-failing mail never reach the inbox.
         held_kv = FakeKV()
-        held_kv.remote_raw = POLL_RAW.replace(b'dkim=pass', b'dkim=fail')
+        held_kv.remote_raw = POLL_RAW.replace(b'dmarc=pass', b'dmarc=fail')
         held_kv.get_metadata = lambda key: dict(POLL_META)
         held_spool = Path(tmp) / 'held-review'
         assert poll_once(held_kv, held_spool, SENDERS, SINCE, api_url, TOKEN)['held'] == 1
