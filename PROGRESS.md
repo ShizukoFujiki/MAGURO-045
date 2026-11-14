@@ -1,5 +1,23 @@
 # Project progress
 
+### Multiple-attachment inbound support in the isolated C API copy: 2026-11-13
+
+- Extended the existing importer and copied C API to preserve up to 16 named
+  attachments per message, capped at 16 MiB combined. Added attachment listing,
+  indexed retrieval/storage and terminal download selection. Legacy one-file API
+  behavior remains supported; Postfix submission builds a multipart message
+  from every stored attachment.
+- Kept screening intact. This change only removes the parser's former
+  multiple-attachment limitation; it does not approve held messages or import
+  anything from the saved live archive.
+- `make`, `python3 tests/integration.py`, Python compilation and
+  `git diff --check` passed. Integration verified two-file import/readback,
+  terminal download, acknowledgment byte checks, retry safety and legacy
+  compatibility. No real email was imported, acknowledged or sent. No service
+  or production path was changed.
+- Next: revalidate the saved inbound spool with the updated parser and resolve
+  the remaining screening holds before any real-message import.
+
 ### Use the existing C API copy as the primary pilot: 2026-11-13
 
 - Simplified the primary pilot to the side-by-side copy of the existing C API on

@@ -48,7 +48,19 @@ single-consumer cutover or separate test archive is ready.
   acknowledged. Reasons: 6 had multiple attachments, 12 had no readable text
   body, 2 raised Unicode parsing errors, 3 were historical, 2 failed aligned
   authentication, 2 lacked an acceptable spam score, and 1 had unsupported
-  content. The archive originals and production store were unchanged.
+  content. This was the initial result before the multi-attachment importer
+  update below; it does not describe a fresh screening run. The archive originals
+  and production store were unchanged.
+- The inbound importer and C API now preserve up to 16 named attachments per
+  message, with a 16 MiB combined attachment limit. The terminal client lists
+  imported filenames and downloads a selected zero-based index. The old
+  single-attachment endpoint remains compatible, and outbound Postfix MIME
+  submission includes every indexed file.
+- Synthetic integration covers importing two attachments, exact byte readback,
+  terminal listing/download, verified acknowledgment, retry behavior, and the
+  legacy single-attachment path. `make`, `python3 tests/integration.py`, Python
+  compilation and `git diff --check` passed. No real message was imported or
+  acknowledged, no email was sent, and no service was restarted or changed.
 
 ## Separate Dovecot compatibility experiment
 
@@ -84,9 +96,10 @@ single-consumer cutover or separate test archive is ready.
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.
 
-The next milestone for the primary copy is to connect the existing inbound
-importer to its private data directory and verify end-to-end mailbox behavior.
-After that, add app-client protocols only if they remain needed. The existing
+The next milestone for the primary copy is to revalidate the saved inbound
+spool against the updated importer, then decide which eligible real messages
+may be imported without a competing consumer. After that, verify normal mailbox
+flows on the isolated copy before considering app-client protocols. The existing
 Postfix listener and production mail path remain unchanged.
 
 To stop the pilot without affecting the existing service:

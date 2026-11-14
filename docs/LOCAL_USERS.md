@@ -142,11 +142,14 @@ quit
 ```
 
 Create the output directory first and replace YOUR_USERNAME with your login.
-Downloads refuse to overwrite an existing file. One attachment per message is
-supported. Search does not open downloaded files or execute their contents.
+Downloads refuse to overwrite an existing file. The composer supports one
+attachment per message. For imported messages with multiple attachments, use
+`download MESSAGE /path/to/file --attachment N`, where `N` is the zero-based
+index shown by `read`. Search does not open downloaded files or execute their
+contents.
 If an attachment upload fails, use the reported message ID with `attach` to retry
 instead of creating a duplicate message. Deletion, folders, read/unread flags,
-and multiple attachments are not implemented.
+and composing messages with multiple attachments are not implemented.
 
 Noninteractive equivalents:
 

@@ -29,8 +29,10 @@ def review(client, spool, key, config, token, *, do_import=False, url='http://12
             raise ValueError('Archive exceeds the size limit')
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
         result = {'from': parsed['from'], 'to': parsed['to'], 'subject': parsed['subject'],
-                  'body': parsed['body'].decode('utf-8'), 'attachment': parsed['filename'] or None,
-                  'attachment_bytes': len(parsed['attachment'] or b''),
+                  'body': parsed['body'].decode('utf-8'),
+                  'attachments': [{'filename': name, 'bytes': len(payload)}
+                                  for name, payload in parsed['attachments']],
+                  'attachment_bytes': sum(len(payload) for _, payload in parsed['attachments']),
                   'screening': screen(raw, metadata, set(config['allowed_senders']), timestamp(config['not_before']),
                                       config.get('return_path_domains', {}),
                                       config.get('sender_policy', 'allowlist'))}

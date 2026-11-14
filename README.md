@@ -55,13 +55,19 @@ Back up the directory while the service is stopped. Storage is not encrypted.
 | GET | `/v1/messages/{id}/metadata` | JSON metadata bytes (404 for legacy messages) |
 | PUT | `/v1/messages/{id}/attachment` | Store or replace one attachment; return 204 |
 | GET | `/v1/messages/{id}/attachment` | Original attachment bytes |
+| GET | `/v1/messages/{id}/attachments` | JSON list of encoded attachment names |
+| GET/PUT | `/v1/messages/{id}/attachments/{index}` | Read or store a numbered attachment |
 | POST | `/v1/messages/{id}/deliver` | Submit message and optional attachment to local Postfix; return 202 |
 | GET | `/v1/messages/{id}/delivery-status` | `not_submitted`, `attempted`, or `queued` |
 
 IDs are 32 random hexadecimal characters. Treat message bodies as UTF-8 text by
 convention; the server preserves bytes and returns `application/octet-stream`.
 Attachments are also raw bytes, not multipart forms or base64. The terminal client records the original filename as a metadata label. Clients
-choose the output filename when downloading.
+choose the output filename when downloading. Inbound MIME imports can store up
+to 16 named attachments (16 MiB combined); the older single-attachment path
+remains available for existing clients. The terminal composer still adds one
+attachment per message, while imported messages can list and download each file
+by its zero-based index.
 
 Requests use HTTP/1.1 and close after each response. POST and PUT require
 Content-Length. Maximum body/attachment size is 16 MiB and maximum headers are
@@ -115,14 +121,14 @@ replacement, restart persistence, malformed framing, permissions, and store lock
 
 This first milestone is a small trusted-client service: one shared credential,
 serial request handling, five-second socket inactivity timeouts, no pagination,
-no quotas, no deletion, no authenticated sender identity, and one attachment per message. Slow
-clients can delay other clients. The listing has a bounded memory limit. Interrupted
+no quotas, no deletion, and no authenticated sender identity. Slow clients can
+delay other clients. The listing has a bounded memory limit. Interrupted
 creates may leave incomplete directories, which listings ignore. Clients should
 avoid blindly retrying POST after a lost response because it can create duplicates.
 
 Next improvements: per-client credentials, recipient authorization and pagination,
-multiple named attachments, total request deadlines, quotas, and idempotent writes
-for message types beyond raw-email imports.
+total request deadlines, quotas, and idempotent writes for message types beyond
+raw-email imports.
 Do not expose this prototype directly to the Internet. Postfix delivery is opt-in
 and requires the local `/usr/sbin/sendmail` command. The C service does not
 install or configure Postfix; Internet reachability, DNS authentication, and sender

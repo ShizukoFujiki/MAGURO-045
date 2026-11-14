@@ -109,8 +109,20 @@ def acknowledge(client, path, mid, url, token, dry_run=False):
         raise ValueError('Stored message source key does not match the archived email')
     if reader.get(mid) != parsed['body']:
         raise ValueError('Stored message body does not match the archived email')
-    if reader.get(mid + '/attachment', missing_ok=True) != parsed['attachment']:
-        raise ValueError('Stored attachment is missing or differs from the archived email')
+    expected_names = [encoded(name) for name, _ in parsed['attachments']]
+    try:
+        stored_names = json.loads(reader.get(mid + '/attachments'))
+    except (RuntimeError, ValueError):
+        raise ValueError('Stored attachment list is missing or invalid') from None
+    if stored_names != expected_names:
+        raise ValueError('Stored attachment list does not match the archived email')
+    for index, (_, payload) in enumerate(parsed['attachments']):
+        try:
+            stored_payload = reader.get(f'{mid}/attachments/{index}')
+        except RuntimeError:
+            raise ValueError('Stored attachment is missing or differs from the archived email') from None
+        if stored_payload != payload:
+            raise ValueError('Stored attachment is missing or differs from the archived email')
     receipt = {'version': 1, 'state': 'imported', 'key': key,
                'source_key': source_key, 'message_id': mid, 'recipient': parsed['to']}
     existing = read_receipt(client, key)

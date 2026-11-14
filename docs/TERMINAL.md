@@ -307,10 +307,10 @@ TypeScript checking and local email simulation: an allowed address wrote the
 raw message plus pending-review metadata to local KV storage, while an
 unapproved recipient was rejected. These local checks preceded deployment.
 
-`scripts/import_eml.py` is the first implemented piece. It imports a downloaded
-`.eml` file, accepts only the two configured project inboxes, decodes plain-text
-MIME and one attachment, and posts them through the private API. To inspect a
-message without importing it:
+`scripts/import_eml.py` imports a downloaded `.eml` file, accepts only the two
+configured project inboxes, decodes plain-text MIME and up to 16 named
+attachments (16 MiB combined), and posts them through the private API. To
+inspect a message without importing it:
 
 ```sh
 python3 scripts/import_eml.py incoming.eml --to maildev@hymecymeyseh.fun --dry-run
@@ -321,10 +321,11 @@ environment, and omit `--dry-run`. The importer derives a SHA-256 source key fro
 the complete `.eml`; the API returns the same Mailbridge ID if the same source is
 retried, allowing a failed attachment upload to resume without creating a second
 message. Keep the original `.eml` for recovery. This still does not verify sender
-authenticity or detect spam/malware, so review messages before importing. Multiple
-attachments are rejected rather than silently discarded. Cloudflare currently documents 25 MiB
-maximum inbound messages, while this C service accepts at most 16 MiB per body or
-attachment; larger messages need a clear reject/quarantine path.
+authenticity or detect spam/malware, so review messages before importing. More
+than 16 attachments or a combined attachment size above 16 MiB are held for
+review. Cloudflare currently documents 25 MiB maximum inbound messages, while
+this C service accepts at most 16 MiB per body or attachment; larger messages
+need a clear reject/quarantine path.
 
 After the Worker is deployed and routing enabled, `scripts/fetch_inbound.py` copies
 values to `.runtime/inbound-review/` (0700 directory, 0600 files). It uses only
@@ -424,7 +425,7 @@ startup are not implemented.
 ## Verification
 
 `make test` exercises the actual C server and Python client for a two-way addressed
-exchange, Unicode text, binary attachments, replies, inbox/sent filtering, legacy
+exchange, Unicode text, binary and multiple imported attachments, replies, inbox/sent filtering, legacy
 messages, download overwrite protection, CLI interaction, and restart persistence.
 The Windows Python client and real SSH round trip were verified on 2026-10-06.
 See RECONNECT.md for the successful connection and token retrieval steps.

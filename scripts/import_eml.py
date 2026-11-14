@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 
 LIMIT = 16 * 1024 * 1024
+ATTACHMENT_COUNT_LIMIT = 16
 ADDRESS = re.compile(r'[a-z0-9._+\-]+@[a-z0-9._\-]+\Z')
 ALLOWED_RECIPIENTS = {
     'maildev@hymecymeyseh.fun',
@@ -118,8 +119,8 @@ def parse_eml(raw, recipient):
             except (LookupError, UnicodeError):
                 value = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
             (plain if content_type == 'text/plain' else html).append(str(value))
-    if len(attachments) > 1:
-        raise ValueError('Mailbridge currently supports one attachment; message left unimported')
+    if len(attachments) > ATTACHMENT_COUNT_LIMIT:
+        raise ValueError('Message exceeds the 16-attachment limit; left unimported')
     body = '\n'.join(plain).encode('utf-8')
     if not body.strip() and html:
         reader = HTMLText()
@@ -130,11 +131,14 @@ def parse_eml(raw, recipient):
         raise ValueError('Message has no readable text body; left unimported')
     if len(body) > LIMIT:
         raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')
+    total_attachment_bytes = 0
+    for filename, payload in attachments:
+        if len(encoded(filename)) >= 768:
+            raise ValueError('Attachment filename is too long for Mailbridge metadata')
+        total_attachment_bytes += len(payload)
+    if total_attachment_bytes > LIMIT:
+        raise ValueError('Combined decoded attachments exceed Mailbridge 16 MiB limit')
     filename, attachment = attachments[0] if attachments else ('', None)
-    if len(encoded(filename)) >= 768:
-        raise ValueError('Attachment filename is too long for Mailbridge metadata')
-    if attachment is not None and len(attachment) > LIMIT:
-        raise ValueError('Decoded attachment exceeds Mailbridge 16 MiB limit')
     return {
         'from': sender,
         'to': recipient,
@@ -142,6 +146,7 @@ def parse_eml(raw, recipient):
         'body': body,
         'filename': filename,
         'attachment': attachment,
+        'attachments': attachments,
     }
 
 
@@ -156,9 +161,11 @@ def import_message(path, recipient, url, token, dry_run=False):
     if dry_run:
         print(json.dumps({'from': parsed['from'], 'to': parsed['to'],
                           'subject': parsed['subject'],
-                          'attachment': parsed['filename'] or None,
+                          'attachments': [{'filename': name, 'bytes': len(payload)}
+                                          for name, payload in parsed['attachments']],
                           'body_bytes': len(parsed['body']),
-                          'attachment_bytes': len(parsed['attachment'] or b'')}, ensure_ascii=False))
+                          'attachment_bytes': sum(len(payload) for _, payload in parsed['attachments'])},
+                         ensure_ascii=False))
         return None
     url = url.rstrip('/')
     if url != 'http://127.0.0.1:8787' and not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}', url):
@@ -170,6 +177,7 @@ def import_message(path, recipient, url, token, dry_run=False):
         'X-Mailbridge-Subject': encoded(parsed['subject']),
         'X-Mailbridge-Filename': encoded(parsed['filename']),
         'X-Mailbridge-Source-Key': source_key,
+        'X-Mailbridge-Attachment-Count': str(len(parsed['attachments'])),
     }
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(url + '/v1/messages', data=parsed['body'],
@@ -181,17 +189,20 @@ def import_message(path, recipient, url, token, dry_run=False):
         raise RuntimeError(f'Mailbridge API returned HTTP {exc.code}') from None
     except urllib.error.URLError:
         raise RuntimeError('Cannot connect to Mailbridge; check the service and SSH tunnel') from None
-    if parsed['attachment'] is not None:
-        attach = urllib.request.Request(url + f'/v1/messages/{mid}/attachment',
-                                        data=parsed['attachment'],
+    for index, (filename, payload) in enumerate(parsed['attachments']):
+        attach = urllib.request.Request(url + f'/v1/messages/{mid}/attachments/{index}',
+                                        data=payload,
                                         headers={'Authorization': 'Bearer ' + token,
-                                                 'Content-Type': 'application/octet-stream'},
+                                                 'Content-Type': 'application/octet-stream',
+                                                 'X-Mailbridge-Filename': encoded(filename)},
                                         method='PUT')
         try:
             with opener.open(attach, timeout=15):
                 pass
-        except (urllib.error.HTTPError, urllib.error.URLError):
-            raise RuntimeError(f'Message {mid} was created but attachment upload failed; recover from the raw source before retrying') from None
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f'Message {mid} was created but attachment {index} upload returned HTTP {exc.code}; recover from the raw source before retrying') from None
+        except urllib.error.URLError:
+            raise RuntimeError(f'Message {mid} was created but attachment {index} upload failed to connect; recover from the raw source before retrying') from None
     return mid
 
 

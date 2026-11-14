@@ -156,6 +156,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert parsed['subject'] == 'Résumé'
         assert parsed['body'] == b'Please inspect this file.'
         assert parsed['filename'] == 'sample.bin' and parsed['attachment'] == binary
+        assert parsed['attachments'] == [('sample.bin', binary)]
         eml_path = Path(tmp) / 'incoming.eml'
         eml_path.write_bytes(eml)
         imported = import_message(eml_path, bot.address, f'http://127.0.0.1:{port}', TOKEN)
@@ -164,6 +165,8 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert urllib.parse.unquote(bot.metadata(imported)['subject']) == 'Résumé'
         assert request('GET', f'/v1/messages/{imported}')[1] == parsed['body']
         assert request('GET', f'/v1/messages/{imported}/attachment')[1] == binary
+        assert json.loads(request('GET', f'/v1/messages/{imported}/attachments')[1]) == ['sample.bin']
+        assert request('GET', f'/v1/messages/{imported}/attachments/0')[1] == binary
         before_retry = json.loads(request('GET', '/v1/messages')[1])
         proc.terminate()
         proc.wait(timeout=7)
@@ -172,11 +175,10 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert retried == imported
         assert json.loads(request('GET', '/v1/messages')[1]) == before_retry
         two_files = eml.replace(b'--mb-test--', b'--mb-test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="second.bin"\r\n\r\nsecond\r\n--mb-test--')
-        try:
-            parse_eml(two_files, bot.address)
-            raise AssertionError('multiple attachments must not be silently dropped')
-        except ValueError as exc:
-            assert 'one attachment' in str(exc)
+        multi_parsed = parse_eml(two_files, bot.address)
+        assert multi_parsed['attachments'] == [('sample.bin', binary), ('second.bin', b'second')]
+        multi_path = Path(tmp) / 'two-attachments.eml'
+        multi_path.write_bytes(two_files)
         # Cloudflare KV poller copies to a private review spool and retains KV values.
         class FakeKV:
             def __init__(self):
@@ -201,7 +203,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
                     assert missing_ok
                     return self.receipts.get(key)
                 self.gets += 1
-                assert key == 'pending/01234567-89ab-cdef-0123-456789abcdef.eml'
+                assert key.startswith('pending/') and key.endswith('.eml')
                 return self.remote_raw
             def get_metadata(self, key):
                 return {'envelopeTo': self.recipient}
@@ -220,6 +222,18 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         review_path = copied[0][0]
         ack_path = review_path.with_suffix('.ack.json')
         api_url = f'http://127.0.0.1:{port}'
+        multi_id = import_message(multi_path, bot.address, api_url, TOKEN)
+        assert json.loads(request('GET', f'/v1/messages/{multi_id}/attachments')[1]) == [
+            'sample.bin', 'second.bin']
+        assert request('GET', f'/v1/messages/{multi_id}/attachments/0')[1] == binary
+        assert request('GET', f'/v1/messages/{multi_id}/attachments/1')[1] == b'second'
+        with redirect_stdout(io.StringIO()):
+            matching = [row for row in bot.listing('inbox') if row['id'] == multi_id]
+            assert len(matching) == 1 and len(matching[0]['attachments']) == 2
+            downloaded_multi = Path(tmp) / 'second-attachment.bin'
+            bot.download(multi_id, downloaded_multi, attachment_index=1)
+        assert downloaded_multi.read_bytes() == b'second'
+        before_retry = json.loads(request('GET', '/v1/messages')[1])
         archive_key = 'pending/' + review_path.name
         def ack(dry_run=False, message_id=imported):
             return acknowledge(fake_kv, review_path, message_id, api_url, TOKEN, dry_run)
@@ -233,6 +247,12 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         planned = ack(dry_run=True)
         assert planned['message_id'] == imported
         assert not fake_kv.receipts and not ack_path.exists()
+        multi_review = review_spool / 'abcdef02-2345-6789-abcd-ef0123456789.eml'
+        multi_review.write_bytes(two_files)
+        multi_review.chmod(0o600)
+        fake_kv.remote_raw = two_files
+        assert acknowledge(fake_kv, multi_review, multi_id, api_url, TOKEN, dry_run=True)['message_id'] == multi_id
+        fake_kv.remote_raw = eml
         fake_kv.remote_raw = eml + b'changed'
         refused('originals differ')
         fake_kv.remote_raw = eml
@@ -241,7 +261,7 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         fake_kv.recipient = bot.address
         assert request('PUT', f'/v1/messages/{imported}/attachment', b'incomplete')[0] == 204
         refused('attachment')
-        (data / imported / 'attachment').unlink()
+        (data / imported / 'attachment-0').unlink()
         refused('attachment')
         assert import_message(eml_path, bot.address, api_url, TOKEN) == imported
         stored_body = data / imported / 'body'
@@ -321,7 +341,8 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
                                b'Subject: Plain test\r\n\r\nHello.\r\n')
         plain_path = fetch_pending(plain_kv, Path(tmp) / 'plain-review')[0][0]
         plain_id = import_message(plain_path, bot.address, api_url, TOKEN)
-        assert request('PUT', f'/v1/messages/{plain_id}/attachment', b'')[0] == 204
+        assert request('PUT', f'/v1/messages/{plain_id}/attachment', b'')[0] == 404
+        (data / plain_id / 'attachment').write_bytes(b'')
         try:
             acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
             raise AssertionError('unexpected attachment was ignored')

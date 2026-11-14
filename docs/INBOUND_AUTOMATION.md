@@ -45,9 +45,9 @@ are rejected. Attachments remain held in allowlist mode.
 - Parseable MIME with a nonempty readable text body. HTML-only email is converted
   to inert text without loading remote content; scripts, styles, and document
   head content are omitted. An existing nonempty plain-text body takes priority.
-  In authenticated mode, one attachment may be stored without being opened or
-  executed. Multiple attachments remain unsupported and go to review. In allowlist
-  mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
+  In authenticated mode, up to 16 attachments (16 MiB combined) may be stored
+  without being opened or executed. More attachments or larger combined payloads
+  go to review. In allowlist mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
   multipart alternatives is not rendered; text conversion is used only when the
   plain-text body is absent or empty.
 
