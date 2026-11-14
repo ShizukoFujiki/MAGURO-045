@@ -28,6 +28,8 @@ IMAPS_PORT = 19993
 HTTP_PORT = 8789
 FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Projects')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
+MAX_ATTACHMENTS = 16
+MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
 
 
 class LocalTLS(imaplib.IMAP4_SSL):
@@ -165,14 +167,18 @@ def parse_message(raw):
         date = datetime.fromtimestamp(0, timezone.utc)
     body = []
     html = []
-    attachment = None
+    attachments = []
     for part in message.walk():
         if part.is_multipart():
             continue
         filename = part.get_filename()
         if filename is not None or part.get_content_disposition() == 'attachment':
-            if attachment is None:
-                attachment = (str(filename or 'attachment'), part.get_payload(decode=True) or b'')
+            if len(attachments) >= MAX_ATTACHMENTS:
+                raise ValueError('Message exceeds the 16 attachment API limit')
+            payload = part.get_payload(decode=True) or b''
+            if sum(len(data) for _, data in attachments) + len(payload) > MAX_ATTACHMENT_BYTES:
+                raise ValueError('Message exceeds the 16 MiB combined attachment API limit')
+            attachments.append((str(filename or f'attachment-{len(attachments) + 1}'), payload))
             continue
         if part.get_content_type().lower() not in ('text/plain', 'text/html'):
             continue
@@ -202,10 +208,10 @@ def parse_message(raw):
         'to': address('To'),
         'subject': quote(subject, safe=''),
         'created': int(date.timestamp()),
-        'filename': quote(attachment[0], safe='') if attachment else '',
+        'filename': quote(attachments[0][0], safe='') if attachments else '',
         'reply_to': '',
     }
-    return metadata, text.encode('utf-8'), attachment[1] if attachment else None
+    return metadata, text.encode('utf-8'), attachments
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -260,7 +266,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             tail = path[len(prefix):]
             message, sep, resource = tail.partition('/')
-            if not ID_RE.fullmatch(message) or (sep and resource not in ('metadata', 'attachment')):
+            if (not ID_RE.fullmatch(message) or
+                    (sep and resource not in ('metadata', 'attachment', 'attachments') and
+                     not re.fullmatch(r'attachments/[0-9]{1,6}', resource))):
                 self.error(404, 'Not found')
                 return
             location = mailbox_index(client).get(message)
@@ -269,15 +277,29 @@ class Handler(BaseHTTPRequestHandler):
                 return
             folder, _, uid = location
             raw, _ = fetch_raw(client, folder, uid)
-            metadata, body, attachment = parse_message(raw)
+            metadata, body, attachments = parse_message(raw)
             metadata['folder'] = folder
             if resource == 'metadata':
                 self.respond(200, 'application/json', json.dumps(metadata).encode())
-            elif resource == 'attachment':
-                if attachment is None:
+            elif resource == 'attachments':
+                if not sep:
                     self.error(404, 'Not found')
                 else:
-                    self.respond(200, 'application/octet-stream', attachment)
+                    names = [quote(name, safe='') for name, _ in attachments]
+                    self.respond(200, 'application/json', json.dumps(names).encode())
+            elif resource == 'attachment':
+                if attachments:
+                    self.respond(200, 'application/octet-stream', attachments[0][1])
+                else:
+                    self.error(404, 'Not found')
+            elif resource and resource.startswith('attachments/'):
+                index_text = resource[len('attachments/'):]
+                if not index_text.isdecimal() or len(index_text) > 6:
+                    self.error(404, 'Not found')
+                elif int(index_text) >= len(attachments):
+                    self.error(404, 'Not found')
+                else:
+                    self.respond(200, 'application/octet-stream', attachments[int(index_text)][1])
             elif not sep:
                 self.respond(200, 'text/plain; charset=utf-8', body)
             else:
