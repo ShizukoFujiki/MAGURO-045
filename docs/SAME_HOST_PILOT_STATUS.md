@@ -1,6 +1,6 @@
 # Same-host Mailbridge pilot status
 
-Updated: 2026-11-14
+Updated: 2026-11-15
 
 ## Primary pilot: copy of the existing Mailbridge app
 
@@ -124,6 +124,9 @@ single-consumer cutover or separate test archive is ready.
   that appends to the configured Dovecot INBOX and verifies imported content
   before writing the shared receipt; it remains unactivated and unverified, and
   requires the envelope recipient to match the one configured account.
+  The Dovecot pilot handoff now lists the non-secret account, IMAPS/TLS,
+  credential-file, token-file and runtime-path values needed before an isolated
+  delivery check. No administrator settings or credentials are recorded here.
   The adapter exposes Dovecot's `\\Seen` flag; terminal listings show read state,
   and opening a message sets `\\Seen` so the change can sync with standard IMAP
   clients. Inbox and Sent terminal views now use Dovecot folder placement, so

@@ -66,6 +66,28 @@ file and CA file on the server. Do not send passwords or copy a production
 credential into the pilot. The example drop-in is not installed, and the
 running service has not been restarted or reconfigured.
 
+### Staging handoff checklist
+
+Before runtime verification, the administrator should provision one disposable
+mailbox and provide these non-secret values in the change record:
+
+| Required value | Example or constraint |
+|---|---|
+| Staging mailbox address | Exact address to configure as `MAILBRIDGE_IMAP_ACCOUNT`; it must be one of the poller's supported recipients. |
+| IMAPS endpoint | Host must resolve to loopback from the adapter; provide the local IMAPS port. |
+| TLS identity | Certificate hostname plus the on-host CA/certificate file path used to validate it. Certificate verification stays enabled. |
+| Credential file path | On-host path for the disposable account password file; provide no password in email, chat, or Git. |
+| Adapter paths and port | Private API-token file path, Dovecot runtime directory, and an unused loopback API port. No token value is shared. |
+| Account scope | Confirm the account is isolated, can receive synthetic mail only, and has no production credentials or data. |
+
+After those values are recorded, configure a separate adapter process and
+private token for that mailbox. Keep the poller's `import_backend` at `c-api`
+until a controlled test uses an isolated archive and spool. Runtime acceptance
+must verify TLS, authenticated mailbox access, original MIME and attachment
+readback, retry idempotency, and acknowledgment ordering. A successful adapter
+health response alone does not verify message delivery. Do not restart the
+current pilot or change any live poller as part of this handoff.
+
 ## Reproduce on this Ubuntu 26.04 host
 
 Dependencies: Python 3, OpenSSL, bubblewrap, dpkg-deb, and the extracted Ubuntu
