@@ -146,12 +146,14 @@ and production mail path remain unchanged.
 
 ## External readiness checkpoint — 2026-11-15
 
-- Auroraixion reports the separate Restic SFTP repository on the Windows backup
-  target initialized and readable, but empty. No production Mailbridge data has
-  been captured. The target's SSH firewall scope, disposable restore, separate
-  recovery copies of the repository password and SSH key, full source/writer
-  inventory, arrival reconciliation, retention, off-host copy, and full
-  restore/rollback evidence remain open. Production capture and cutover remain
+- Auroraixion's latest checkpoint report says a scoped local capture was
+  verified across 5,580 files, uploaded to the encrypted Restic SFTP repository
+  on the Windows backup target, and read back with a matching archive hash.
+  This is progress beyond the earlier empty-repository report, but it is not a
+  complete Mailbridge recovery proof: upstream archive/receipt data and arrivals
+  after capture are not covered, the snapshot is not offsite, and independent
+  recovery-key/password restore, retention, full source/writer confirmation,
+  and application-level restore/rollback remain open. Production cutover stays
   on hold.
 - Phone access remains a separate gate. The Linksys router reports IPv6
   enabled without a delegated prefix and no IPv6 port rules. IPv4 WAN currently
