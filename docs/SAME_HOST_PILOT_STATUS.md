@@ -144,6 +144,26 @@ on the history window and a spam-scoring design. Confirm a single shared-archive
 consumer before any acknowledgment or cutover. The existing Postfix listener
 and production mail path remain unchanged.
 
+## External readiness checkpoint — 2026-11-15
+
+- Auroraixion reports the separate Restic SFTP repository on the Windows backup
+  target initialized and readable, but empty. No production Mailbridge data has
+  been captured. The target's SSH firewall scope, disposable restore, separate
+  recovery copies of the repository password and SSH key, full source/writer
+  inventory, arrival reconciliation, retention, off-host copy, and full
+  restore/rollback evidence remain open. Production capture and cutover remain
+  on hold.
+- Phone access remains a separate gate. The Linksys router reports IPv6
+  enabled without a delegated prefix and no IPv6 port rules. IPv4 WAN currently
+  matches the public address, but ISP address stability is unknown; no
+  993/587 forwarding, mail-host A/AAAA records, or client-ready public
+  993/587 listener has been established. Do not expose a public listener before
+  the reviewed network, trusted-certificate, backup and restore gates pass.
+- Auroraixion's isolated Postfix/Dovecot queue acceptance passed with synthetic
+  accounts and no outbound transport. It verifies staging policy and restart
+  persistence, not public IMAP access, external sending, actual phone-client
+  behavior or production deployment.
+
 ## Spam-score header provenance review — 2026-11-14
 
 - A metadata-only inspection of the 28-message private pilot spool found one
