@@ -112,10 +112,10 @@ the disposable runtime test are ready.
    explicit sender ownership, and the existing authenticated outgoing relay.
    Test unauthenticated relay denial and unauthorized sender rejection before
    any external sends. This pilot does not test Postfix or actual AOL delivery.
-3. Implement raw-archive delivery into the authoritative mailbox backend with
-   durable delivery confirmation, stable source identifiers, retry recovery and
-   client-visible Junk handling. Replace the current one-attachment extraction
-   path for migrated mailboxes.
+3. Runtime-verify the optional poller raw-message backend against an isolated
+   Dovecot account. Confirm original MIME delivery, source-key idempotency,
+   readback/ack ordering and retry recovery before considering any live archive
+   consumer. Then add client-visible Junk handling and account/alias routing.
 4. Connect the C API to that same authoritative backend. Do not activate a second
    unrelated live mailbox view. Reconcile preserved historical originals and
    internal messages before cutover.

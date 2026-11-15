@@ -21,7 +21,7 @@ import sys
 import secrets
 from urllib.parse import quote, unquote, urlsplit
 
-from import_eml import HTMLText
+from import_eml import HTMLText, parse_eml
 
 PROJECT = Path(__file__).resolve().parents[1]
 BASE = Path(os.environ.get('MAILBRIDGE_DOVECOT_RUNTIME', PROJECT / '.runtime/dovecot-sidecar'))
@@ -107,6 +107,47 @@ def mailbox_index(client):
                         break
             rows[key] = (folder, validity, uid.decode('ascii'))
     return rows
+
+
+def find_imported_source(client, source_key):
+    if client.select('INBOX', readonly=True)[0] != 'OK':
+        raise RuntimeError('Dovecot INBOX is unavailable')
+    status, rows = client.uid('SEARCH', None, 'HEADER', 'X-Mailbridge-Source-Key', source_key)
+    if status != 'OK':
+        raise RuntimeError('Dovecot source-key search failed')
+    found = []
+    uids = rows[0].split() if rows and rows[0] else []
+    for uid in uids:
+        status, headers = client.uid(
+            'FETCH', uid.decode('ascii'),
+            '(BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID X-Mailbridge-Source-Key)])')
+        if status != 'OK':
+            raise RuntimeError('Dovecot source-key verification failed')
+        for row in headers:
+            if not isinstance(row, tuple) or not isinstance(row[1], bytes):
+                continue
+            message = BytesParser(policy=policy.default).parsebytes(row[1])
+            stored_source = message.get_all('X-Mailbridge-Source-Key', [])
+            stored_ids = message.get_all('X-Mailbridge-Pilot-ID', [])
+            if stored_source and str(stored_source[0]).strip() == source_key:
+                if not stored_ids or not ID_RE.fullmatch(str(stored_ids[0]).strip()):
+                    raise RuntimeError('Dovecot source match has no valid stable message ID')
+                found.append(str(stored_ids[0]).strip())
+    if len(found) > 1:
+        raise RuntimeError('Multiple Dovecot messages claim the same source key')
+    return found[0] if found else None
+
+
+def append_imported_raw(client, raw, recipient, source_key):
+    message_id = hashlib.sha256(
+        f'mailbridge-dovecot-import-v1\0{ADDRESS}\0{source_key}'.encode()).hexdigest()[:32]
+    prefix = (f'X-Mailbridge-Pilot-ID: {message_id}\r\n'
+              f'X-Mailbridge-Source-Key: {source_key}\r\n'
+              f'X-Mailbridge-Envelope-To: {recipient}\r\n').encode('ascii')
+    status, detail = client.append('INBOX', None, None, prefix + raw)
+    if status != 'OK':
+        raise RuntimeError('Dovecot refused inbound append: ' + str(detail)[:160])
+    return message_id
 
 
 def fetch_raw(client, folder, uid):
@@ -204,6 +245,34 @@ def replace_draft_attachment(client, draft_id, index, attachment, filename):
 
 def parse_message(raw):
     message = BytesParser(policy=policy.default).parsebytes(raw)
+    envelope_to_headers = message.get_all('X-Mailbridge-Envelope-To', [])
+    if envelope_to_headers:
+        recipient = str(envelope_to_headers[0]).strip().lower()
+        source_headers = message.get_all('X-Mailbridge-Source-Key', [])
+        if not source_headers or not re.fullmatch(r'[a-f0-9]{64}', str(source_headers[0]).strip()):
+            raise ValueError('Imported Dovecot message has invalid source metadata')
+        parsed = parse_eml(raw, recipient)
+        date = None
+        if message['Date']:
+            try:
+                date = parsedate_to_datetime(str(message['Date']))
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                date = None
+        if date is None:
+            date = datetime.fromtimestamp(0, timezone.utc)
+        metadata = {
+            'from': parsed['from'],
+            'to': parsed['to'],
+            'subject': quote(parsed['subject'], safe=''),
+            'created': int(date.timestamp()),
+            'filename': quote(parsed['filename'], safe=''),
+            'reply_to': '',
+            'source_key': str(source_headers[0]).strip(),
+        }
+        return metadata, parsed['body'], parsed['attachments']
+
     def address(name):
         header = message[name]
         return header.addresses[0].addr_spec.lower() if header and header.addresses else ''
@@ -303,7 +372,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/v1/health':
             data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly',
-                                                              'imap-seen', 'drafts']}).encode()
+                                                              'imap-seen', 'drafts',
+                                                              'raw-inbound-import']}).encode()
             self.respond(200, 'application/json', data)
             return
         client = None
@@ -372,6 +442,9 @@ class Handler(BaseHTTPRequestHandler):
             self.error(401, 'Unauthorized')
             return
         path = urlsplit(self.path).path
+        if path == '/v1/raw-messages':
+            self.import_raw_message()
+            return
         seen = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/seen', path)
         if seen:
             client = None
@@ -423,6 +496,43 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, 'application/json', json.dumps({'id': draft_id}).encode())
         except (UnicodeError, ValueError, OSError, imaplib.IMAP4.error, RuntimeError) as exc:
             self.error(503, 'Could not save pilot draft: ' + str(exc))
+
+    def import_raw_message(self):
+        try:
+            size = int(self.headers.get('Content-Length', '-1'))
+            if size < 0 or size > 16 * 1024 * 1024:
+                self.error(413, 'Raw message must be at most 16 MiB')
+                return
+            recipient = self.headers.get('X-Mailbridge-Envelope-To', '').lower()
+            source_key = self.headers.get('X-Mailbridge-Source-Key', '').lower()
+            if recipient != ADDRESS or not ADDRESS_RE.fullmatch(recipient):
+                self.error(400, 'Envelope recipient must match the configured Dovecot account')
+                return
+            if not re.fullmatch(r'[a-f0-9]{64}', source_key):
+                self.error(400, 'Invalid source key')
+                return
+            raw = self.rfile.read(size)
+            if len(raw) != size or hashlib.sha256(raw).hexdigest() != source_key:
+                self.error(400, 'Raw message length or source key does not match')
+                return
+            parse_eml(raw, recipient)
+            client = connect_mailbox()
+            try:
+                existing = find_imported_source(client, source_key)
+                if existing:
+                    self.respond(200, 'application/json', json.dumps({'id': existing}).encode())
+                    return
+                expected = append_imported_raw(client, raw, recipient, source_key)
+                stored = find_imported_source(client, source_key)
+                if stored != expected:
+                    raise RuntimeError('Dovecot accepted the message but readback did not verify')
+            finally:
+                client.logout()
+            self.respond(200, 'application/json', json.dumps({'id': expected}).encode())
+        except (UnicodeError, ValueError) as exc:
+            self.error(400, 'Raw message rejected: ' + str(exc))
+        except (OSError, imaplib.IMAP4.error, RuntimeError) as exc:
+            self.error(503, 'Dovecot raw import failed: ' + str(exc))
 
     def do_PUT(self):
         if not self.authorized():

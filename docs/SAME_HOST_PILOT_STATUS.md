@@ -120,8 +120,10 @@ single-consumer cutover or separate test archive is ready.
   command itself still accepts one attachment per draft. The adapter's account,
   local IMAPS endpoint, TLS name, password file, CA file and API port are now
   configurable for one mailbox per process; the running pilot still uses only
-  the disposable account. This does not yet add inbound delivery into Dovecot's
-  INBOX or connect the adapter to live accounts.
+  the disposable account. The poller now has an optional raw-message backend
+  that appends to the configured Dovecot INBOX and verifies imported content
+  before writing the shared receipt; it remains unactivated and unverified, and
+  requires the envelope recipient to match the one configured account.
   The adapter exposes Dovecot's `\\Seen` flag; terminal listings show read state,
   and opening a message sets `\\Seen` so the change can sync with standard IMAP
   clients. Inbox and Sent terminal views now use Dovecot folder placement, so

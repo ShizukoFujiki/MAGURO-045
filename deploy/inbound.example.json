@@ -5,6 +5,7 @@
   "mailbridge_token_file": "/home/maildev/projects/mailbridge-c/.runtime/server.token",
   "allowed_senders": [],
   "sender_policy": "authenticated",
+  "import_backend": "c-api",
   "return_path_domains": {},
   "not_before": "REPLACE_WITH_ACTIVATION_TIME_IN_UTC"
 }

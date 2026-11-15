@@ -172,7 +172,7 @@ def encoded(value):
     return urllib.parse.quote(value, safe='')
 
 
-def import_message(path, recipient, url, token, dry_run=False):
+def import_message(path, recipient, url, token, dry_run=False, raw_import=False):
     raw = Path(path).read_bytes()
     source_key = hashlib.sha256(raw).hexdigest()
     parsed = parse_eml(raw, recipient)
@@ -198,6 +198,20 @@ def import_message(path, recipient, url, token, dry_run=False):
         'X-Mailbridge-Attachment-Count': str(len(parsed['attachments'])),
     }
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    if raw_import:
+        headers.update({'X-Mailbridge-Account': recipient,
+                        'X-Mailbridge-Envelope-To': recipient,
+                        'X-Mailbridge-Source-Key': source_key,
+                        'Content-Type': 'message/rfc822'})
+        request = urllib.request.Request(url + '/v1/raw-messages', data=raw,
+                                         headers=headers, method='POST')
+        try:
+            with opener.open(request, timeout=30) as response:
+                return json.loads(response.read())['id']
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f'Mailbridge Dovecot adapter returned HTTP {exc.code}') from None
+        except (urllib.error.URLError, KeyError, ValueError):
+            raise RuntimeError('Could not import raw mail into the Dovecot mailbox; retry from the archived source') from None
     request = urllib.request.Request(url + '/v1/messages', data=parsed['body'],
                                      headers=headers, method='POST')
     try:

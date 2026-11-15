@@ -23,10 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
 
 
-def cache_policy(senders, not_before, return_path_domains, sender_policy):
+def cache_policy(senders, not_before, return_path_domains, sender_policy, import_backend):
     """Invalidate decisions when either screening inputs or implementation change."""
     policy = json.dumps([sorted(senders), not_before.isoformat(),
-                         return_path_domains or {}, sender_policy], sort_keys=True).encode()
+                         return_path_domains or {}, sender_policy, import_backend], sort_keys=True).encode()
     code = b''.join((ROOT / 'scripts' / name).read_bytes() for name in (
         'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py'))
     return hashlib.sha256(policy + code).hexdigest()
@@ -160,7 +160,8 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
 
 
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
-              return_path_domains=None, sender_policy='allowlist', refresh=False):
+              return_path_domains=None, sender_policy='allowlist', refresh=False,
+              import_backend='c-api'):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
@@ -171,7 +172,10 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
             raise RuntimeError('Another inbound poll is already running') from None
         listed = {}
         fetch_pending(client, spool, limit, listed=listed)
-        policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy)
+        if import_backend not in ('c-api', 'dovecot-imap-api'):
+            raise ValueError('import_backend must be c-api or dovecot-imap-api')
+        policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy,
+                                  import_backend)
         for path in sorted(spool.glob('*.eml')):
             key = 'pending/' + path.name
             if not KEY.fullmatch(key):
@@ -234,7 +238,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     continue
                 counts['eligible'] += 1
                 if not dry_run:
-                    mid = import_message(path, metadata['envelopeTo'], url, token)
+                    mid = import_message(path, metadata['envelopeTo'], url, token,
+                                         raw_import=import_backend == 'dovecot-imap-api')
                     acknowledge(client, path, mid, url, token)
                     counts['imported'] += 1
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -261,6 +266,8 @@ def load_config(path):
     for name in ('cloudflare_token_file', 'mailbridge_token_file'):
         if not Path(config.get(name, '')).is_absolute():
             raise ValueError(name + ' must be an absolute path')
+    if config.get('import_backend', 'c-api') not in ('c-api', 'dovecot-imap-api'):
+        raise ValueError('import_backend must be c-api or dovecot-imap-api')
     return config
 
 
@@ -302,7 +309,8 @@ def main():
     result = poll_once(client, args.spool, set(config['allowed_senders']), timestamp(config['not_before']),
                        args.url, token, dry_run=args.dry_run,
                        return_path_domains=config.get('return_path_domains', {}),
-                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh)
+                       sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh,
+                       import_backend=config.get('import_backend', 'c-api'))
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)

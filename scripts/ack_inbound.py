@@ -34,18 +34,21 @@ def private_bytes(path, limit):
 
 
 class MailbridgeReader:
-    def __init__(self, url, token):
+    def __init__(self, url, token, account=None):
         self.url = url.rstrip('/')
         if not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}', self.url):
             raise ValueError('API URL must be loopback HTTP reached through the SSH tunnel')
         if not token:
             raise ValueError('Set MAILBRIDGE_TOKEN in the acknowledgment environment')
         self.token = token
+        self.account = account
         self.http = build_opener(ProxyHandler({}), NoRedirect())
 
     def get(self, path, missing_ok=False):
-        req = Request(self.url + '/v1/messages/' + path,
-                      headers={'Authorization': 'Bearer ' + self.token})
+        headers = {'Authorization': 'Bearer ' + self.token}
+        if self.account:
+            headers['X-Mailbridge-Account'] = self.account
+        req = Request(self.url + '/v1/messages/' + path, headers=headers)
         try:
             with self.http.open(req, timeout=15) as response:
                 body = response.read(LIMIT + 1)
@@ -98,7 +101,7 @@ def acknowledge(client, path, mid, url, token, dry_run=False):
     if not isinstance(recipient, str):
         raise ValueError('Cloudflare envelope recipient is invalid')
     parsed = parse_eml(raw, recipient)
-    reader = MailbridgeReader(url, token)
+    reader = MailbridgeReader(url, token, parsed['to'])
     stored = json.loads(reader.get(mid + '/metadata'))
     expected = {'from': parsed['from'], 'to': parsed['to'],
                 'subject': encoded(parsed['subject']), 'filename': encoded(parsed['filename'])}

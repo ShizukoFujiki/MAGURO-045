@@ -68,6 +68,27 @@ scores remain held. Cloudflare's [spam filtering example](https://developers.clo
 shows an optional custom Worker classifier that adds a different, user-defined
 `X-Spam-Score` header. Do not treat that example as a built-in Cloudflare score.
 
+## Storage backend selection
+
+`import_backend` defaults to `c-api`, which retains the existing importer path.
+The optional `dovecot-imap-api` backend sends the screened original RFC 5322
+message to the loopback Dovecot HTTP adapter. The adapter verifies the archived
+SHA-256 source key and requires the envelope recipient to exactly match its
+configured mailbox account, then appends the original message to that account's
+INBOX with internal source and message identifiers. A retry searches by source
+key before appending, and the poller verifies stored metadata, body and
+attachments before it writes the shared Cloudflare acknowledgment receipt.
+Aliases or multiple Dovecot accounts are not supported by this one-account
+adapter.
+
+Do not change a live poller to `dovecot-imap-api` or run a second poller against
+the shared Cloudflare KV archive until the administrator confirms a single
+consumer, provisions the matching mailbox, configures the adapter token and
+TLS paths, and a controlled isolated delivery has been reviewed. Use a separate
+private spool for a different backend so local receipts cannot be confused.
+The committed inbound example continues to select `c-api`; the Dovecot path has
+not been activated or runtime-verified.
+
 The trust boundary is the configured private KV archive populated only by the
 Cloudflare routing Worker. The poller re-fetches envelope metadata and compares
 cloud/local raw bytes before import. It uses Cloudflare's gateway authentication
