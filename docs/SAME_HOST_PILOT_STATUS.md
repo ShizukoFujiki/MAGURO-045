@@ -163,9 +163,11 @@ and production mail path remain unchanged.
   8789, and 8790 free at inspection time. The private token-file candidate was
   not recorded here. Dovecot's effective-config query failed, so the password
   file and host-visible CA path remain unknown. No staging mailbox, credentials,
-  listener, or service configuration has been created or changed. Configure a
-  separate adapter only after those paths and mailbox provisioning are
-  confirmed; keep the current pilot and production services untouched.
+  listener, or service configuration has been created or changed. An
+  uninstalled per-account adapter unit template is now tracked for later use;
+  no systemd reload or service start was performed. Configure a separate
+  adapter only after those paths and mailbox provisioning are confirmed; keep
+  the current pilot and production services untouched.
 - Phone access remains a separate gate. The Linksys router reports IPv6
   enabled without a delegated prefix and no IPv6 port rules. IPv4 WAN currently
   matches the public address, but ISP address stability is unknown; no

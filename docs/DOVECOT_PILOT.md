@@ -60,6 +60,13 @@ Secret-free starting templates for a user-service override are tracked at
 [`deploy/systemd/mailbridge-imap-api-sidecar.env.example`](../deploy/systemd/mailbridge-imap-api-sidecar.env.example)
 and
 [`deploy/systemd/mailbridge-imap-api-sidecar.service.d/20-local-account.conf.example`](../deploy/systemd/mailbridge-imap-api-sidecar.service.d/20-local-account.conf.example).
+For another mailbox, the uninstalled per-account unit template is tracked at
+[`deploy/systemd/mailbridge-imap-api-sidecar@.service`](../deploy/systemd/mailbridge-imap-api-sidecar@.service).
+It reads a separate private file named
+`.runtime/imap-api-sidecar-<instance>.env` and starts only the API adapter; it
+does not require, restart, or replace the existing pilot Dovecot or adapter
+units. Start an instance only after its mailbox, TLS files, secret files, and
+free loopback API port have been confirmed.
 The server administrator should fill the environment file with confirmed
 staging paths and account settings, keep it private, and create the password
 file and CA file on the server. Do not send passwords or copy a production

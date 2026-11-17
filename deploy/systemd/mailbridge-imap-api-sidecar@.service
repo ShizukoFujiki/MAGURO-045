@@ -1,0 +1,16 @@
+[Unit]
+Description=Mailbridge Dovecot API adapter for account %i
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-sidecar
+EnvironmentFile=/home/maildev/projects/mailbridge-sidecar/.runtime/imap-api-sidecar-%i.env
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-sidecar/scripts/imap_api_sidecar.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target
