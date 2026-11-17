@@ -149,12 +149,23 @@ and production mail path remain unchanged.
 - Auroraixion's latest checkpoint report says a scoped local capture was
   verified across 5,580 files, uploaded to the encrypted Restic SFTP repository
   on the Windows backup target, and read back with a matching archive hash.
-  This is progress beyond the earlier empty-repository report, but it is not a
-  complete Mailbridge recovery proof: upstream archive/receipt data and arrivals
-  after capture are not covered, the snapshot is not offsite, and independent
-  recovery-key/password restore, retention, full source/writer confirmation,
-  and application-level restore/rollback remain open. Production cutover stays
-  on hold.
+  On Nov 16, a disposable Restic write/restore check also passed byte-for-byte.
+  The stated retention decision is to keep all snapshots and disable pruning;
+  no pruning command or timer was found in the inspected paths. This is still
+  not complete recovery proof. Open gates include independent recovery-key and
+  repository-password recovery, confirming full production scope (including
+  the separate sidecar data), live Worker/KV retention behavior, arrival
+  reconciliation, failed-capture rollback, an offsite copy, and a fresh check
+  of backup-target capacity. Production cutover stays on hold.
+- Auroraixion's Nov 16 read-only discovery reports the selected isolated staging
+  address `claude@hymecymeyseh.fun`, loopback IMAPS on port 19993, TLS name
+  `hymecymeyseh`, the Dovecot runtime directory, an existing API listener on
+  8789, and 8790 free at inspection time. The private token-file candidate was
+  not recorded here. Dovecot's effective-config query failed, so the password
+  file and host-visible CA path remain unknown. No staging mailbox, credentials,
+  listener, or service configuration has been created or changed. Configure a
+  separate adapter only after those paths and mailbox provisioning are
+  confirmed; keep the current pilot and production services untouched.
 - Phone access remains a separate gate. The Linksys router reports IPv6
   enabled without a delegated prefix and no IPv6 port rules. IPv4 WAN currently
   matches the public address, but ISP address stability is unknown; no
