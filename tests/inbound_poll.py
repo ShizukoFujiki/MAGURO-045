@@ -11,7 +11,6 @@ Authentication-Results: mx.cloudflare.net;\r
  dkim=pass header.d=example.net;\r
  dmarc=pass header.from=example.net;\r
  spf=pass smtp.mailfrom=sender@example.net\r
-X-CF-SpamH-Score: 1\r
 From: sender@example.net\r
 To: codex@hymecymeyseh.fun\r
 Subject: Poll test\r
@@ -78,12 +77,10 @@ class Screening(unittest.TestCase):
         def check(source=raw, metadata=meta):
             return screen(source, metadata, set(), SINCE, sender_policy='authenticated')
         self.assertEqual(check(), 'eligible')
-        self.assertEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
         for method in (b'dmarc', b'spf'):
             self.assertNotEqual(check(raw.replace(method + b'=pass', method + b'=fail')), 'eligible')
         self.assertEqual(check(raw.replace(b'dkim=pass', b'dkim=fail')), 'eligible')
         self.assertNotEqual(check(metadata={**meta, 'envelopeFrom': 'other@relay.vendor.net'}), 'eligible')
-        self.assertNotEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')), 'eligible')
         self.assertEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
         attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
         self.assertEqual(check(attached), 'eligible')  # Preserved attachment, empty text body.
@@ -131,7 +128,6 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(check(source=raw.replace(b'From: sender@example.net', b'From: other@example.net')), 'eligible')
         self.assertEqual(check(source=raw.replace(b'Content-Type:',
                             b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'attachment-review')
-        self.assertNotEqual(check(source=raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
         self.assertEqual(check(source=raw.replace(b'dkim=pass', b'dkim=pass; dkim=pass')), 'eligible')
 
     def test_return_path_configuration(self):
@@ -174,9 +170,6 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(self.check(raw.replace(b'spf=pass', b'spf=fail')), 'eligible')
 
     def test_hold(self):
-        for score in (b'2', b'99', b'nan', b'1\r\nX-CF-SpamH-Score: 1', b''):
-            self.assertNotEqual(self.check(RAW.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: ' + score)), 'eligible')
-        self.assertNotEqual(self.check(RAW.replace(b'X-CF-SpamH-Score: 1\r\n', b'')), 'eligible')
         self.assertEqual(self.check(meta={**META, 'receivedAt': '2026-09-01T00:00:00Z'}), 'historical-message-review')
         self.assertNotEqual(self.check(meta={**META, 'receivedAt': None}), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'eligible')

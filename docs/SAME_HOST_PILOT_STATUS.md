@@ -136,13 +136,18 @@ single-consumer cutover or separate test archive is ready.
   loopback-only. This is not phone-ready or a production service. `maildev` has
   no sudo access to configure the separate Postfix submission instance.
 
-The current remaining holds are three messages received October 4–6, before the
-configured October 8 cutoff, and two with no `X-CF-SpamH-Score` header. The
-current Worker does not compute a spam verdict; the score must come from a
-separately chosen spam-scoring path. Keep these held pending an owner decision
-on the history window and a spam-scoring design. Confirm a single shared-archive
-consumer before any acknowledgment or cutover. The existing Postfix listener
-and production mail path remain unchanged.
+At the Nov 14 snapshot, the remaining holds included three messages received
+October 4–6 before the configured October 8 cutoff and two with no
+`X-CF-SpamH-Score` header. On Nov 17, the owner requested removing the score
+gate. The sidecar code now ignores that header while retaining sender
+authentication and other format/safety checks. Existing `.screen.json` records
+are not recalculated merely by editing the code. Since the screening cache key
+includes code, the next poller cycle using this checkout will re-screen pending
+messages; a normal non-dry-run cycle may import and acknowledge any that pass
+the remaining rules. No poller was run as part of this change. The owner
+considers AOL and Proton mail non-spam. Confirm a single shared-archive
+consumer before any acknowledgment or cutover. Production services remain
+unchanged.
 
 ## External readiness checkpoint — 2026-11-15
 
@@ -180,7 +185,7 @@ and production mail path remain unchanged.
   persistence, not public IMAP access, external sending, actual phone-client
   behavior or production deployment.
 
-## Spam-score header provenance review — 2026-11-14
+## Historical spam-score header provenance review — 2026-11-14
 
 - A metadata-only inspection of the 28-message private pilot spool found one
   `X-CF-SpamH-Score` in 26 messages and none in 2. In each of the 26 messages,
@@ -193,13 +198,12 @@ and production mail path remain unchanged.
   `X-CF-SpamH-Score`. Its public spam-filter example is an optional custom
   Worker classifier which adds a different `X-Spam-Score` header. The current
   Mailbridge Worker does not assign either header.
-- Therefore the local numeric score threshold is an observed heuristic, not a
-  verified Cloudflare spam verdict. Do not describe it as provider-backed or
-  extend its trust to new message sources until Cloudflare confirms the header
-  contract or the inbound Worker stores a score in separately trusted archive
-  metadata. The two messages without the field remain held. The 23 messages
-  already copied to the isolated sidecar remain there, unacknowledged in shared
-  KV; this review did not alter their screening or the production store.
+- This review documented that the local numeric threshold was an observed
+  heuristic rather than a verified Cloudflare verdict. At the owner's request,
+  the sidecar no longer gates delivery on that header. Previously recorded
+  holds remain in their local status files until explicitly re-screened; this
+  policy change does not release, import, or acknowledge mail. The 23 messages
+  already copied to the isolated sidecar remain unacknowledged in shared KV.
 - References: [Cloudflare authentication results](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/)
   and [Cloudflare's optional spam-filter Worker example](https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/).
 

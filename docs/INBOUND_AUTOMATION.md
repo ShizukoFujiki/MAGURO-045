@@ -40,10 +40,6 @@ sender's domain. SPF must pass for the full archived envelope address, and DMARC
 must pass for the From domain. `dmarc=none` remains held.
 Cloudflare's separate SPF HELO result is ignored; duplicate MAIL FROM results
 are rejected. Attachments remain held in allowlist mode.
-- Exactly one `X-CF-SpamH-Score` of 0, 1 or 2 in authenticated mode, or 0 or 1
-  in allowlist mode. Score 2 was observed on authenticated Claude sign-in emails.
-  This is a local admission
-  rule, not a malware verdict; missing or other scores go to review.
 - Parseable MIME with readable text or at least one attachment that can be
   preserved. HTML-only email is converted to inert text without loading remote
   content; scripts, styles, and document head content are omitted. An existing
@@ -63,10 +59,15 @@ remain held as `malformed-encoded-content`. Other parser or metadata failures
 remain `malformed-message-or-metadata`.
 
 The inbound Worker stores the raw message and does not calculate a spam verdict.
-The required `X-CF-SpamH-Score` is therefore an additional local gate; missing
-scores remain held. Cloudflare's [spam filtering example](https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/)
-shows an optional custom Worker classifier that adds a different, user-defined
-`X-Spam-Score` header. Do not treat that example as a built-in Cloudflare score.
+Mailbridge now ignores `X-CF-SpamH-Score`: it was not present on every message,
+and its source and contract were not verified. The owner currently considers
+mail from AOL and Proton domains non-spam. The poller does not independently
+classify messages as spam; messages can still be held for failed authentication,
+historical cutoff, unsupported MIME, attachment policy, or other explicit
+technical review reasons. Such a hold is not a spam verdict. Cloudflare's
+[spam filtering example](https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/)
+shows an optional custom Worker classifier adding a user-defined
+`X-Spam-Score` header; the current Worker does not implement that classifier.
 
 ## Storage backend selection
 
