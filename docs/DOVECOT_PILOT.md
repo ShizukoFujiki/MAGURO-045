@@ -67,6 +67,9 @@ It reads a separate private file named
 does not require, restart, or replace the existing pilot Dovecot or adapter
 units. Start an instance only after its mailbox, TLS files, secret files, and
 free loopback API port have been confirmed.
+The secret-free [`claude` staging environment example](../deploy/systemd/mailbridge-imap-api-sidecar-claude.env.example)
+contains only values reported on Nov 16; unresolved TLS identity and file
+locations remain placeholders. It is not an active configuration.
 The server administrator should fill the environment file with confirmed
 staging paths and account settings, keep it private, and create the password
 file and CA file on the server. Do not send passwords or copy a production
