@@ -125,6 +125,12 @@ single-consumer cutover or separate test archive is ready.
   into the Dovecot Junk folder. The command is idempotent and rejects Sent or
   Drafts messages. Staging acceptance passed: the message left Inbox, appeared
   once in Junk after a repeated request, and a draft could not be moved there.
+- Added a single-poller exact-recipient route map for separately provisioned
+  Dovecot adapters. Route tokens are loaded from private files, endpoints must
+  be loopback HTTP, and an unmapped recipient remains held without archive
+  acknowledgment. The Claude route and unmapped Auroraixion case passed against
+  a fake archive; the shared Cloudflare archive was not contacted. Aliases and
+  production poller activation remain unsupported/out of scope.
 - The existing Dovecot pilot and adapter remain active; no public listener,
   production poller, or C API was changed. The secret-free configuration
   example is tracked at

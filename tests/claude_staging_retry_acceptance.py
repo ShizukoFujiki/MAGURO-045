@@ -27,6 +27,9 @@ MAILBASE = RUNTIME / 'dovecot-claude-staging'
 ADDRESS = 'claude@hymecymeyseh.fun'
 URL = 'http://127.0.0.1:8790'
 TOKEN = (RUNTIME / 'imap-api-sidecar-claude.token').read_text().strip()
+ROUTES = {ADDRESS: {'url': URL, 'token': TOKEN}}
+ROUTE_CONFIG = {ADDRESS: {'url': URL,
+                          'token_file': str(RUNTIME / 'imap-api-sidecar-claude.token')}}
 
 
 class FakeArchive:
@@ -101,33 +104,54 @@ def main():
     archive = FakeArchive(raw, metadata, str(uuid.uuid4()))
     with tempfile.TemporaryDirectory(prefix='claude-retry-acceptance-', dir=RUNTIME) as directory:
         spool = Path(directory) / 'spool'
-        first = poll_once(archive, spool, set(), now - timedelta(days=1), URL, TOKEN,
-                          sender_policy='authenticated', import_backend='dovecot-imap-api',
-                          refresh=True)
+
+        def poll(client=archive, path=spool):
+            return poll_once(client, path, set(), now - timedelta(days=1), URL, TOKEN,
+                             sender_policy='authenticated',
+                             import_backend='dovecot-imap-api', mailbox_routes=ROUTES,
+                             mailbox_route_config=ROUTE_CONFIG, refresh=True)
+
+        first = poll()
         assert first['errors'] == 1 and archive.receipt is None, first
         assert marker_count(source_key) == 1, 'first import was not visible exactly once'
 
-        second = poll_once(archive, spool, set(), now - timedelta(days=1), URL, TOKEN,
-                           sender_policy='authenticated', import_backend='dovecot-imap-api',
-                           refresh=True)
+        second = poll()
         assert second['imported'] == 1 and second['errors'] == 0, second
         assert archive.receipt is not None
         assert archive.receipt['source_key'] == source_key
         assert marker_count(source_key) == 1, 'retry created a duplicate message'
 
-        third = poll_once(archive, spool, set(), now - timedelta(days=1), URL, TOKEN,
-                          sender_policy='authenticated', import_backend='dovecot-imap-api',
-                          refresh=True)
+        third = poll()
         assert third['processed'] == 1 and third['imported'] == 0, third
         assert marker_count(source_key) == 1
 
         local_receipt = spool / (archive.key.split('/')[-1].replace('.eml', '.ack.json'))
         local_receipt.unlink()
-        recovery = poll_once(archive, spool, set(), now - timedelta(days=1), URL, TOKEN,
-                             sender_policy='authenticated', import_backend='dovecot-imap-api',
-                             refresh=True)
+        recovery = poll()
         assert recovery['processed'] == 1 and local_receipt.exists(), recovery
         assert marker_count(source_key) == 1
+
+        unrouted = EmailMessage()
+        unrouted['From'] = 'sender@example.net'
+        unrouted['To'] = 'auroraixion@hymecymeyseh.fun'
+        unrouted['Subject'] = 'Unrouted staging acceptance'
+        unrouted['Date'] = now.strftime('%a, %d %b %Y %H:%M:%S +0000')
+        unrouted['Message-ID'] = '<' + secrets.token_hex(12) + '@example.net>'
+        unrouted['Received'] = 'from mx.example.net by cloudflare-email.net (cloudflare)'
+        unrouted['Authentication-Results'] = (
+            'mx.cloudflare.net; dmarc=pass header.from=example.net; '
+            'spf=pass smtp.mailfrom=sender@example.net')
+        unrouted.set_content('Must remain pending without an Auroraixion route.')
+        unrouted_raw = unrouted.as_bytes(policy=policy.SMTP)
+        unrouted_archive = FakeArchive(unrouted_raw,
+            {'envelopeFrom': 'sender@example.net',
+             'envelopeTo': 'auroraixion@hymecymeyseh.fun',
+             'receivedAt': now.isoformat()}, str(uuid.uuid4()))
+        result = poll(unrouted_archive, Path(directory) / 'unrouted-spool')
+        assert result['held'] == 1 and result['imported'] == 0, result
+        assert unrouted_archive.receipt is None
+        held = next((Path(directory) / 'unrouted-spool').glob('*.screen.json'))
+        assert json.loads(held.read_text())['reason'] == 'no-mailbox-route'
         print('PASS: failed acknowledgment left the original pending; retry reused one '
               'staging message, wrote acknowledgment after verification, and recovered '
               'a missing local receipt without duplication.')

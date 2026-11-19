@@ -73,17 +73,40 @@ shows an optional custom Worker classifier adding a user-defined
 
 `import_backend` defaults to `c-api`, which retains the existing importer path.
 The optional `dovecot-imap-api` backend sends the screened original RFC 5322
-message to the loopback Dovecot HTTP adapter. The adapter verifies the archived
+message to a loopback Dovecot HTTP adapter. The adapter verifies the archived
 SHA-256 source key and requires the envelope recipient to exactly match its
 configured mailbox account, then appends the original message to that account's
 INBOX with internal source and message identifiers. A retry searches by source
 key before appending, and the poller verifies stored metadata, body and
 attachments before it writes the shared Cloudflare acknowledgment receipt.
-Aliases or multiple Dovecot accounts are not supported by this one-account
-adapter. The isolated Claude staging mailbox has now passed synthetic inbound
+
+For multiple mailboxes, configure one exact recipient-to-adapter entry per
+account under `mailbox_routes`. A single poller reads the shared archive and
+routes each message to its selected loopback adapter; do not start one poller
+per account. Each route has a private token file, and each Dovecot adapter still
+accepts only the exact account address it serves. Missing routes are held with
+`no-mailbox-route` and are not acknowledged. Aliases are not supported yet; each
+route recipient must currently be a separately provisioned Dovecot mailbox.
+
+Example for the isolated Claude staging mailbox:
+
+```json
+"mailbox_routes": {
+  "claude@hymecymeyseh.fun": {
+    "url": "http://127.0.0.1:8790",
+    "token_file": "/home/maildev/projects/mailbridge-sidecar/.runtime/imap-api-sidecar-claude.token"
+  }
+}
+```
+
+Routes are accepted only for known Mailbridge recipients and loopback HTTP
+ports, and changing route configuration invalidates completed/held poll cache
+entries. The isolated Claude staging mailbox has passed synthetic inbound
 delivery, readback, retry/acknowledgment recovery, client read-state, draft, and
-Junk-folder acceptance. These checks used its private Dovecot instance and a
-fake archive for retry testing; they did not contact Cloudflare or production.
+Junk-folder acceptance. The route check verified that Claude uses its assigned
+adapter and an unmapped Auroraixion message remains held without an archive
+receipt. Tests used the private Dovecot instance and an in-process fake archive;
+they did not contact Cloudflare or production.
 
 Do not change a live poller to `dovecot-imap-api` or run a second poller against
 the shared Cloudflare KV archive until the administrator confirms a single

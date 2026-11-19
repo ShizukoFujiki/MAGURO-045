@@ -1,9 +1,13 @@
 """Fail-closed inbound screening tests; no network or real mail."""
 import sys
 from pathlib import Path
+import json
+import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from poll_inbound import screen, timestamp, validate_return_path_domains
+from poll_inbound import (adapter_for_recipient, cache_policy, load_config, screen,
+                          timestamp, validate_mailbox_routes,
+                          validate_return_path_domains)
 from import_eml import parse_eml
 
 RAW = b'''Received: from mail.example.net by cloudflare-email.net (cloudflare) id test\r
@@ -29,6 +33,81 @@ class Screening(unittest.TestCase):
 
     def test_valid(self):
         self.assertEqual(self.check(), 'eligible')
+
+    def test_exact_mailbox_routes_are_validated_and_selected(self):
+        config = validate_mailbox_routes({
+            'claude@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8790',
+                'token_file': '/private/claude.token',
+            },
+            'auroraixion@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8791',
+                'token_file': '/private/auroraixion.token',
+            },
+        })
+        runtime = {
+            'claude@hymecymeyseh.fun': {'url': config['claude@hymecymeyseh.fun']['url'], 'token': 'one'},
+            'auroraixion@hymecymeyseh.fun': {'url': config['auroraixion@hymecymeyseh.fun']['url'], 'token': 'two'},
+        }
+        self.assertEqual(adapter_for_recipient('claude@hymecymeyseh.fun', '', '', runtime),
+                         ('http://127.0.0.1:8790', 'one'))
+        self.assertEqual(adapter_for_recipient('CLAUDE@HYMECYMEYSEH.FUN', '', '', runtime),
+                         ('http://127.0.0.1:8790', 'one'))
+        self.assertEqual(adapter_for_recipient('auroraixion@hymecymeyseh.fun', '', '', runtime),
+                         ('http://127.0.0.1:8791', 'two'))
+        self.assertEqual(adapter_for_recipient(META['envelopeTo'], 'fallback', 'token'),
+                         ('fallback', 'token'))
+        with self.assertRaisesRegex(ValueError, 'No mailbox adapter route'):
+            adapter_for_recipient(META['envelopeTo'], 'unused', 'unused', runtime)
+
+    def test_mailbox_routes_reject_nonloopback_and_unknown_recipients(self):
+        with self.assertRaisesRegex(ValueError, '127.0.0.1:PORT'):
+            validate_mailbox_routes({'claude@hymecymeyseh.fun': {
+                'url': 'http://example.net:8790', 'token_file': '/private/token'}})
+        with self.assertRaisesRegex(ValueError, 'unsupported recipient'):
+            validate_mailbox_routes({'attacker@example.net': {
+                'url': 'http://127.0.0.1:8790', 'token_file': '/private/token'}})
+
+    def test_routed_config_needs_no_global_adapter_token_and_routes_invalidate_cache(self):
+        config = {
+            'cloudflare_account_id': 'a' * 32,
+            'kv_namespace_id': 'b' * 32,
+            'cloudflare_token_file': '/private/cloudflare.token',
+            'allowed_senders': [],
+            'sender_policy': 'authenticated',
+            'import_backend': 'dovecot-imap-api',
+            'not_before': '2026-10-04T00:00:00Z',
+            'mailbox_routes': {'claude@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8790', 'token_file': '/private/claude.token'}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'inbound.json'
+            path.write_text(json.dumps(config))
+            path.chmod(0o600)
+            self.assertEqual(load_config(path)['mailbox_routes'], config['mailbox_routes'])
+        first = cache_policy(set(), SINCE, {}, 'authenticated', 'dovecot-imap-api',
+                             config['mailbox_routes'])
+        changed = {**config['mailbox_routes'], 'auroraixion@hymecymeyseh.fun': {
+            'url': 'http://127.0.0.1:8791', 'token_file': '/private/auroraixion.token'}}
+        second = cache_policy(set(), SINCE, {}, 'authenticated', 'dovecot-imap-api', changed)
+        self.assertNotEqual(first, second)
+
+    def test_mailbox_routes_require_dovecot_import_backend(self):
+        config = {
+            'cloudflare_account_id': 'a' * 32,
+            'kv_namespace_id': 'b' * 32,
+            'cloudflare_token_file': '/private/cloudflare.token',
+            'allowed_senders': [],
+            'not_before': '2026-10-04T00:00:00Z',
+            'mailbox_routes': {'claude@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8790', 'token_file': '/private/claude.token'}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'inbound.json'
+            path.write_text(json.dumps(config))
+            path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, 'require import_backend'):
+                load_config(path)
 
     def test_malformed_encoded_subject_is_replaced_without_holding_body(self):
         raw = RAW.replace(b'Subject: Poll test', b'Subject: =?utf-8?B?/w==?=')
