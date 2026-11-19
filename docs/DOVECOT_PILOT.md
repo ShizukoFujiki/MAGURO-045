@@ -68,35 +68,46 @@ does not require, restart, or replace the existing pilot Dovecot or adapter
 units. Start an instance only after its mailbox, TLS files, secret files, and
 free loopback API port have been confirmed.
 The secret-free [`claude` staging environment example](../deploy/systemd/mailbridge-imap-api-sidecar-claude.env.example)
-contains only values reported on Nov 16; unresolved TLS identity and file
-locations remain placeholders. It is not an active configuration.
-The server administrator should fill the environment file with confirmed
-staging paths and account settings, keep it private, and create the password
-file and CA file on the server. Do not send passwords or copy a production
-credential into the pilot. The example drop-in is not installed, and the
-running service has not been restarted or reconfigured.
+records the isolated staging paths and TLS name. The live private environment,
+password, API token, Dovecot runtime, and systemd services are separate from the
+existing pilot.
 
 ### Staging handoff checklist
 
-Before runtime verification, the administrator should provision one disposable
-mailbox and provide these non-secret values in the change record:
+The Claude staging instance was provisioned on November 19, 2026, in its own
+runtime and user-level services. It listens on loopback IMAPS `127.0.0.1:19994`,
+LMTP `127.0.0.1:2025` for synthetic delivery, and adapter HTTP `127.0.0.1:8790`.
+Its certificate SAN is `localhost`. A separate random IMAP password and adapter
+token are stored in mode-0600 files under `.runtime`; their contents are not
+logged or included in this repository. The current pilot Dovecot and adapter
+remain active and unchanged.
+
+One synthetic message was delivered over LMTP, authenticated through
+certificate-verified IMAPS, listed and read through the Mailbridge adapter, and
+its attachment downloaded byte-for-byte. No external delivery or production
+mail was involved. This confirms the basic staging API/IMAP path; it does not
+change the production inbound backend or establish public mail-client access.
+
+The staging settings are:
 
 | Required value | Example or constraint |
 |---|---|
-| Staging mailbox address | Exact address to configure as `MAILBRIDGE_IMAP_ACCOUNT`; it must be one of the poller's supported recipients. |
-| IMAPS endpoint | Host must resolve to loopback from the adapter; provide the local IMAPS port. |
-| TLS identity | Certificate hostname plus the on-host CA/certificate file path used to validate it. Certificate verification stays enabled. |
-| Credential file path | On-host path for the disposable account password file; provide no password in email, chat, or Git. |
-| Adapter paths and port | Private API-token file path, Dovecot runtime directory, and an unused loopback API port. No token value is shared. |
-| Account scope | Confirm the account is isolated, can receive synthetic mail only, and has no production credentials or data. |
+| Staging mailbox address | `claude@hymecymeyseh.fun`; supported by the inbound importer. |
+| IMAPS endpoint | `127.0.0.1:19994`. |
+| TLS identity | SAN `localhost`; certificate at `.runtime/dovecot-claude-staging/certs/server.pem`. |
+| Credential file path | `.runtime/dovecot-claude-staging/claude-password`, mode 0600. Do not disclose its contents. |
+| Adapter paths and port | Token file `.runtime/imap-api-sidecar-claude.token`, mode 0600; runtime `.runtime/dovecot-claude-staging`; loopback API port `8790`. |
+| Account scope | Separate disposable Dovecot runtime. Synthetic LMTP only; no public SMTP listener. |
 
-After those values are recorded, configure a separate adapter process and
-private token for that mailbox. Keep the poller's `import_backend` at `c-api`
-until a controlled test uses an isolated archive and spool. Runtime acceptance
-must verify TLS, authenticated mailbox access, original MIME and attachment
-readback, retry idempotency, and acknowledgment ordering. A successful adapter
-health response alone does not verify message delivery. Do not restart the
-current pilot or change any live poller as part of this handoff.
+The staging units are `mailbridge-dovecot-claude-staging.service` and
+`mailbridge-imap-api-sidecar-claude.service`. A retry acceptance check against a
+synthetic in-process archive and private spool verified that a receipt-write
+failure leaves the item pending, retrying reuses the same Mailbridge message,
+the receipt is written only after full verification, and a missing local receipt
+can be recovered without duplication. This did not contact Cloudflare. Keep the
+poller's `import_backend` at `c-api`; production cutover still requires a
+separately authorized rollout. Do not expose these loopback services publicly
+or change the current pilot.
 
 ## Reproduce on this Ubuntu 26.04 host
 

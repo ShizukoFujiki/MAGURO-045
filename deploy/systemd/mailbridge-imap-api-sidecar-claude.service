@@ -1,0 +1,17 @@
+[Unit]
+Description=Mailbridge isolated Claude IMAP compatibility API adapter
+After=mailbridge-dovecot-claude-staging.service
+Requires=mailbridge-dovecot-claude-staging.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-sidecar
+EnvironmentFile=/home/maildev/projects/mailbridge-sidecar/.runtime/imap-api-sidecar-claude.env
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-sidecar/scripts/imap_api_sidecar.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

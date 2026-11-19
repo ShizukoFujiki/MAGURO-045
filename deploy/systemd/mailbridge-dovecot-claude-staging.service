@@ -1,0 +1,14 @@
+[Unit]
+Description=Mailbridge isolated Claude staging Dovecot IMAP/LMTP instance
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maildev/projects/mailbridge-sidecar
+ExecStart=/usr/bin/python3 /home/maildev/projects/mailbridge-sidecar/scripts/dovecot_claude_staging.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

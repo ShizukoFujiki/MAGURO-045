@@ -95,6 +95,28 @@ single-consumer cutover or separate test archive is ready.
   a test folder.
 - A repeatable synthetic acceptance check now passes persistent `\Seen` state
   across reconnect and verifies the second account cannot see the pilot message.
+
+## Claude staging instance — 2026-11-19
+
+- Auroraixion confirmed the active pilot configuration, but the requested
+  `claude@hymecymeyseh.fun` account was absent from its user database. To keep
+  that pilot untouched, Maildev created a separate Dovecot runtime at
+  `.runtime/dovecot-claude-staging` and a separate adapter instance.
+- New user services: `mailbridge-dovecot-claude-staging.service` and
+  `mailbridge-imap-api-sidecar-claude.service`. They are active on loopback
+  IMAPS `19994`, synthetic-only LMTP `2025`, and adapter HTTP `8790`. The
+  certificate SAN is `localhost`; its CA path and the password/token file paths
+  are recorded in the private environment file. Secret contents were not read
+  into logs or committed.
+- Runtime acceptance delivered one synthetic message over LMTP, verified
+  certificate-checked IMAPS login, read the message through the API adapter,
+  and downloaded its attachment with exact byte equality. No external delivery
+  or production mailbox was used. Two earlier synthetic attempts also remain
+  in this disposable staging mailbox after verification-client mistakes.
+- The existing Dovecot pilot and adapter remain active; no public listener,
+  production poller, or C API was changed. The secret-free configuration
+  example is tracked at
+  [`deploy/systemd/mailbridge-imap-api-sidecar-claude.env.example`](../deploy/systemd/mailbridge-imap-api-sidecar-claude.env.example).
 - The HTTP adapter runs on `127.0.0.1:8789`; it uses IMAP to list/read the same
   Dovecot mailbox and is kept separate from the primary pilot. Its acceptance
   test uses `.runtime/dovecot-pilot-client.json`. The adapter is tracked at
