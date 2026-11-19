@@ -113,6 +113,14 @@ single-consumer cutover or separate test archive is ready.
   and downloaded its attachment with exact byte equality. No external delivery
   or production mailbox was used. Two earlier synthetic attempts also remain
   in this disposable staging mailbox after verification-client mistakes.
+- `tests/claude_staging_retry_acceptance.py` passed receipt-failure retry,
+  source-key idempotency, acknowledgment ordering, and missing-local-receipt
+  recovery using a fake archive and the staging adapter only.
+- `tests/claude_staging_client_acceptance.py` passed terminal inbox listing,
+  unread/read state, draft creation, attachment download/replacement, and
+  confirmed the test draft never appeared in Sent. Attachment changes append
+  draft revisions because this Dovecot build rejects the Deleted flag; the
+  disposable staging mailbox now contains synthetic messages and draft copies.
 - The existing Dovecot pilot and adapter remain active; no public listener,
   production poller, or C API was changed. The secret-free configuration
   example is tracked at

@@ -88,6 +88,13 @@ its attachment downloaded byte-for-byte. No external delivery or production
 mail was involved. This confirms the basic staging API/IMAP path; it does not
 change the production inbound backend or establish public mail-client access.
 
+The terminal-client acceptance also passed: inbox listing preserved an unread
+message, opening it marked it read, and compose/download/attachment replacement
+kept the message in `Drafts` without sending SMTP. Attachment upload and
+replacement append new draft revisions; older revisions remain because this
+pilot Dovecot build rejects the `Deleted` flag. The staging mailbox therefore
+contains synthetic acceptance messages and draft revisions.
+
 The staging settings are:
 
 | Required value | Example or constraint |
@@ -157,8 +164,9 @@ the disposable runtime test are ready.
    any external sends. This pilot does not test Postfix or actual AOL delivery.
 3. Runtime-verify the optional poller raw-message backend against an isolated
    Dovecot account. Confirm original MIME delivery, source-key idempotency,
-   readback/ack ordering and retry recovery before considering any live archive
-   consumer. Then add client-visible Junk handling and account/alias routing.
+   readback/ack ordering, retry recovery, and terminal-client draft/read-state
+   behavior before considering any live archive consumer. Then add client-visible
+   Junk handling and account/alias routing.
 4. Connect the C API to that same authoritative backend. Do not activate a second
    unrelated live mailbox view. Reconcile preserved historical originals and
    internal messages before cutover.
