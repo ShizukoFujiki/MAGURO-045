@@ -45,7 +45,7 @@ def configured_port(variable, default, minimum=1):
 
 IMAPS_PORT = configured_port('MAILBRIDGE_IMAPS_PORT', 19993)
 HTTP_PORT = configured_port('MAILBRIDGE_IMAP_API_PORT', 8789, minimum=1024)
-FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Projects')
+FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Junk', 'Projects')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
 ADDRESS_RE = re.compile(r'[a-z0-9._+\-]+@[a-z0-9.\-]+\Z')
 MAX_ATTACHMENTS = 16
@@ -184,6 +184,22 @@ def is_seen(client, folder, uid):
             if match:
                 return b'\\Seen' in match.group(1).split()
     raise RuntimeError('Dovecot returned no message flags')
+
+
+def move_to_junk(client, mid):
+    location = mailbox_index(client).get(mid)
+    if not location:
+        raise KeyError('Message not found')
+    folder, _, uid = location
+    if folder == 'Junk':
+        return
+    if folder != 'INBOX':
+        raise PermissionError('Only inbox messages can be moved to Junk')
+    if client.select('INBOX')[0] != 'OK':
+        raise RuntimeError('Dovecot INBOX is unavailable')
+    status, detail = client.uid('MOVE', uid, 'Junk')
+    if status != 'OK':
+        raise RuntimeError('Dovecot could not move the message to Junk: ' + str(detail)[:120])
 
 
 def draft_location(client, draft_id):
@@ -372,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/v1/health':
             data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly',
-                                                              'imap-seen', 'drafts',
+                                                              'imap-seen', 'imap-junk', 'drafts',
                                                               'raw-inbound-import']}).encode()
             self.respond(200, 'application/json', data)
             return
@@ -461,6 +477,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(404, 'Message or folder not found')
             except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
                 self.error(503, 'Dovecot could not update read state: ' + str(exc))
+            finally:
+                if client is not None:
+                    try:
+                        client.logout()
+                    except (imaplib.IMAP4.error, OSError):
+                        pass
+            return
+        junk = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/junk', path)
+        if junk:
+            client = None
+            try:
+                client = connect_mailbox()
+                move_to_junk(client, junk.group(1))
+                self.respond(200, 'application/json', b'{"status":"junk"}')
+            except KeyError:
+                self.error(404, 'Message not found')
+            except PermissionError as exc:
+                self.error(409, str(exc))
+            except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
+                self.error(503, 'Dovecot could not move message to Junk: ' + str(exc))
             finally:
                 if client is not None:
                     try:

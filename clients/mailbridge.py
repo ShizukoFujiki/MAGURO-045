@@ -146,6 +146,8 @@ class Client:
                         continue
                 elif meta['from'] != self.address:
                     continue
+            if folder == 'junk' and meta.get('folder') != 'Junk':
+                continue
             if query is not None:
                 body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
                 fields = [meta['from'], meta['to'], urllib.parse.unquote(meta['subject']),
@@ -325,6 +327,14 @@ class Client:
         self.request('PUT', f'messages/{mid}/attachment', data)
         print('Attachment uploaded. Original attachment label is unchanged.')
 
+    def junk(self, ref):
+        mid = self.resolve(ref)
+        health = json.loads(self.request('GET', 'health'))
+        if 'imap-junk' not in health.get('features', []):
+            raise RuntimeError('The running server does not support moving mail to Junk.')
+        self.request('POST', f'messages/{mid}/junk', b'')
+        print('Moved the inbox message to Junk.')
+
 
 def parser():
     p = argparse.ArgumentParser(description='Private terminal mail; no Internet SMTP delivery')
@@ -339,6 +349,8 @@ def parser():
                       help='remote Mailbridge API port used by the SSH tunnel')
     for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'drafts', 'all']:
         sub.add_parser(cmd)
+    junk = sub.add_parser('junk', help='List Junk, or move an inbox message there')
+    junk.add_argument('message', nargs='?')
     opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
     opener.add_argument('number', type=int)
     search = sub.add_parser('search', help='Search mailbox addresses, subject, filename and body')
@@ -364,6 +376,11 @@ def execute(client, args):
     cmd = args.command
     if cmd in ('inbox', 'sent', 'drafts', 'all'):
         client.listing(cmd)
+    elif cmd == 'junk':
+        if args.message:
+            client.junk(args.message)
+        else:
+            client.listing('junk')
     elif cmd == 'search':
         client.listing(args.folder, ' '.join(args.query))
     elif cmd == 'health':
@@ -391,7 +408,7 @@ def execute(client, args):
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
     client.listing('inbox')
-    print('Commands: inbox, search WORDS, sent, drafts, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    print('Commands: inbox, search WORDS, sent, drafts, junk [NUMBER], all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()

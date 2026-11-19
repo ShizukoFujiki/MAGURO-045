@@ -95,6 +95,12 @@ replacement append new draft revisions; older revisions remain because this
 pilot Dovecot build rejects the `Deleted` flag. The staging mailbox therefore
 contains synthetic acceptance messages and draft revisions.
 
+Client-triggered Junk handling is now implemented in the adapter and terminal
+client. `junk` lists the Junk folder; `junk MESSAGE_ID` moves an Inbox message
+there and can be retried safely. The route rejects drafts and sent items. The
+synthetic staging check passed the move, repeat request, Junk/Inbox visibility,
+and draft rejection cases.
+
 The staging settings are:
 
 | Required value | Example or constraint |

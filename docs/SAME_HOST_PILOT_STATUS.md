@@ -121,6 +121,10 @@ single-consumer cutover or separate test archive is ready.
   confirmed the test draft never appeared in Sent. Attachment changes append
   draft revisions because this Dovecot build rejects the Deleted flag; the
   disposable staging mailbox now contains synthetic messages and draft copies.
+- Added adapter and terminal-client support for manually moving Inbox messages
+  into the Dovecot Junk folder. The command is idempotent and rejects Sent or
+  Drafts messages. Staging acceptance passed: the message left Inbox, appeared
+  once in Junk after a repeated request, and a draft could not be moved there.
 - The existing Dovecot pilot and adapter remain active; no public listener,
   production poller, or C API was changed. The secret-free configuration
   example is tracked at

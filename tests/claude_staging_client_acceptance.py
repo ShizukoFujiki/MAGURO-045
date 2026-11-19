@@ -54,7 +54,7 @@ def imap_search(folder, *criteria):
 def main():
     health = run_client('health')
     assert '"status": "ok"' in health
-    assert '"drafts"' in health and '"imap-seen"' in health
+    assert '"drafts"' in health and '"imap-seen"' in health and '"imap-junk"' in health
 
     marker = secrets.token_hex(12)
     unread = EmailMessage()
@@ -62,6 +62,7 @@ def main():
     unread['To'] = ADDRESS
     unread['Subject'] = 'Claude staging unread check ' + marker
     unread['X-Mailbridge-Staging-Client-ID'] = marker
+    unread['X-Mailbridge-Pilot-ID'] = secrets.token_hex(16)
     unread.set_content('Synthetic staging read-state check')
     with smtplib.LMTP('127.0.0.1', 2025, timeout=10) as delivery:
         assert delivery.sendmail('sender@example.net', [ADDRESS],
@@ -79,6 +80,13 @@ def main():
     run_client('read', message_id)
     assert not imap_search('INBOX', 'UNSEEN', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker), \
         'reading the message did not mark it seen'
+    run_client('junk', message_id)
+    run_client('junk', message_id)  # The operation is safe to retry.
+    junk_listing = run_client('junk')
+    assert 'Claude staging unread check ' + marker in junk_listing
+    assert 'Claude staging unread check ' + marker not in run_client('inbox')
+    assert not imap_search('INBOX', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)
+    assert len(imap_search('Junk', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)) == 1
 
     with tempfile.TemporaryDirectory(prefix='claude-client-acceptance-', dir=RUNTIME) as directory:
         work = Path(directory)
@@ -111,6 +119,12 @@ def main():
         assert len(draft_versions) == 3, draft_versions
         assert not imap_search('Sent', 'HEADER', 'X-Mailbridge-Pilot-ID', draft_id), \
             'draft appeared in Sent without a delivery action'
+        rejected = subprocess.run(
+            [sys.executable, str(ROOT / 'clients/mailbridge.py'), '--config', str(CONFIG),
+             'junk', draft_id], env={**os.environ, 'MAILBRIDGE_TOKEN': TOKEN},
+            capture_output=True, text=True, timeout=30,
+        )
+        assert rejected.returncode != 0 and 'Only inbox messages' in rejected.stderr
 
     print('PASS: inbox listing preserved unread state, reading marked the message seen, '
           'and compose/download/attachment replacement stayed in Drafts without sending.')
