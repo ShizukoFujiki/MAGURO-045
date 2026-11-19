@@ -80,15 +80,19 @@ INBOX with internal source and message identifiers. A retry searches by source
 key before appending, and the poller verifies stored metadata, body and
 attachments before it writes the shared Cloudflare acknowledgment receipt.
 Aliases or multiple Dovecot accounts are not supported by this one-account
-adapter.
+adapter. The isolated Claude staging mailbox has now passed synthetic inbound
+delivery, readback, retry/acknowledgment recovery, client read-state, draft, and
+Junk-folder acceptance. These checks used its private Dovecot instance and a
+fake archive for retry testing; they did not contact Cloudflare or production.
 
 Do not change a live poller to `dovecot-imap-api` or run a second poller against
 the shared Cloudflare KV archive until the administrator confirms a single
 consumer, provisions the matching mailbox, configures the adapter token and
 TLS paths, and a controlled isolated delivery has been reviewed. Use a separate
 private spool for a different backend so local receipts cannot be confused.
-The committed inbound example continues to select `c-api`; the Dovecot path has
-not been activated or runtime-verified.
+The committed inbound example continues to select `c-api`; the Dovecot backend
+has not been activated in a poller or production. Isolated runtime acceptance
+does not authorize changing the shared archive consumer.
 
 The trust boundary is the configured private KV archive populated only by the
 Cloudflare routing Worker. The poller re-fetches envelope metadata and compares
