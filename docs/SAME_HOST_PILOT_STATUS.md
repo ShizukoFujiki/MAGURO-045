@@ -129,8 +129,11 @@ single-consumer cutover or separate test archive is ready.
   Dovecot adapters. Route tokens are loaded from private files, endpoints must
   be loopback HTTP, and an unmapped recipient remains held without archive
   acknowledgment. The Claude route and unmapped Auroraixion case passed against
-  a fake archive; the shared Cloudflare archive was not contacted. Aliases and
-  production poller activation remain unsupported/out of scope.
+  a fake archive; the shared Cloudflare archive was not contacted.
+- Added explicit adapter alias configuration. A temporary test-only mapping of
+  the legacy `codex@` address into Claude's staging Maildir passed import,
+  acknowledgment, and client listing. No real alias was assigned to the
+  persistent staging service; aliases share the primary account's access.
 - The existing Dovecot pilot and adapter remain active; no public listener,
   production poller, or C API was changed. The secret-free configuration
   example is tracked at

@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from poll_inbound import (adapter_for_recipient, cache_policy, load_config, screen,
                           timestamp, validate_mailbox_routes,
                           validate_return_path_domains)
+from imap_api_sidecar import validate_aliases
 from import_eml import parse_eml
 
 RAW = b'''Received: from mail.example.net by cloudflare-email.net (cloudflare) id test\r
@@ -108,6 +109,16 @@ class Screening(unittest.TestCase):
             path.chmod(0o600)
             with self.assertRaisesRegex(ValueError, 'require import_backend'):
                 load_config(path)
+
+    def test_aliases_require_explicit_known_distinct_addresses(self):
+        self.assertEqual(validate_aliases('codex@hymecymeyseh.fun',
+                                          'claude@hymecymeyseh.fun'),
+                         frozenset({'codex@hymecymeyseh.fun'}))
+        for value in ('attacker@example.net', 'claude@hymecymeyseh.fun',
+                      'codex@hymecymeyseh.fun,CODEX@hymecymeyseh.fun',
+                      'codex@hymecymeyseh.fun,codex@hymecymeyseh.fun'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_aliases(value, 'claude@hymecymeyseh.fun')
 
     def test_malformed_encoded_subject_is_replaced_without_holding_body(self):
         raw = RAW.replace(b'Subject: Poll test', b'Subject: =?utf-8?B?/w==?=')

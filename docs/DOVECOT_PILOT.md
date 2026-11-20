@@ -101,6 +101,13 @@ there and can be retried safely. The route rejects drafts and sent items. The
 synthetic staging check passed the move, repeat request, Junk/Inbox visibility,
 and draft rejection cases.
 
+The adapter can also accept explicitly configured aliases through
+`MAILBRIDGE_IMAP_ALIASES`. An alias uses the primary mailbox's Dovecot account,
+password, and API token; it does not create a separate inbox or login. The
+isolated staging unit has no aliases configured. A temporary test-only alias
+process passed inbound routing and client visibility without changing that
+unit.
+
 The staging settings are:
 
 | Required value | Example or constraint |

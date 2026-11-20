@@ -21,7 +21,7 @@ import sys
 import secrets
 from urllib.parse import quote, unquote, urlsplit
 
-from import_eml import HTMLText, parse_eml
+from import_eml import ALLOWED_RECIPIENTS, HTMLText, parse_eml
 
 PROJECT = Path(__file__).resolve().parents[1]
 BASE = Path(os.environ.get('MAILBRIDGE_DOVECOT_RUNTIME', PROJECT / '.runtime/dovecot-sidecar'))
@@ -48,6 +48,7 @@ HTTP_PORT = configured_port('MAILBRIDGE_IMAP_API_PORT', 8789, minimum=1024)
 FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Junk', 'Projects')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
 ADDRESS_RE = re.compile(r'[a-z0-9._+\-]+@[a-z0-9.\-]+\Z')
+ALIASES = frozenset()
 MAX_ATTACHMENTS = 16
 MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
 
@@ -68,6 +69,23 @@ def connect_mailbox():
         client.logout()
         raise
     return client
+
+
+def validate_aliases(value, account):
+    """Validate comma-separated aliases explicitly assigned to one mailbox."""
+    if not isinstance(value, str):
+        raise ValueError('MAILBRIDGE_IMAP_ALIASES must be a comma-separated address list')
+    aliases = [item.strip() for item in value.split(',') if item.strip()]
+    if len(aliases) != len(set(aliases)):
+        raise ValueError('MAILBRIDGE_IMAP_ALIASES contains a duplicate address')
+    if any(address != address.lower() or not ADDRESS_RE.fullmatch(address)
+           or address not in ALLOWED_RECIPIENTS or address == account for address in aliases):
+        raise ValueError('MAILBRIDGE_IMAP_ALIASES contains an unsupported address')
+    return frozenset(aliases)
+
+
+def owns_address(address):
+    return address == ADDRESS or address in ALIASES
 
 
 def uidvalidity(client):
@@ -379,7 +397,7 @@ class Handler(BaseHTTPRequestHandler):
         supplied = self.headers.get('Authorization', '')
         expected = 'Bearer ' + token
         return (hmac.compare_digest(supplied, expected) and
-                self.headers.get('X-Mailbridge-Account', '').lower() == ADDRESS)
+                owns_address(self.headers.get('X-Mailbridge-Account', '').lower()))
 
     def do_GET(self):
         if not self.authorized():
@@ -387,9 +405,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == '/v1/health':
-            data = json.dumps({'status': 'ok', 'features': ['addressed-mail', 'imap-readonly',
-                                                              'imap-seen', 'imap-junk', 'drafts',
-                                                              'raw-inbound-import']}).encode()
+            features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
+                        'drafts', 'raw-inbound-import']
+            if ALIASES:
+                features.append('mailbox-aliases')
+            data = json.dumps({'status': 'ok', 'features': features}).encode()
             self.respond(200, 'application/json', data)
             return
         client = None
@@ -514,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sender = self.headers.get('X-Mailbridge-From', '').lower()
             recipient = self.headers.get('X-Mailbridge-To', '').lower()
-            if sender != ADDRESS or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9.\-]+', recipient):
+            if not owns_address(sender) or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9.\-]+', recipient):
                 self.error(400, 'Invalid pilot draft addresses')
                 return
             subject = unquote(self.headers.get('X-Mailbridge-Subject', ''))
@@ -541,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             recipient = self.headers.get('X-Mailbridge-Envelope-To', '').lower()
             source_key = self.headers.get('X-Mailbridge-Source-Key', '').lower()
-            if recipient != ADDRESS or not ADDRESS_RE.fullmatch(recipient):
+            if not owns_address(recipient) or not ADDRESS_RE.fullmatch(recipient):
                 self.error(400, 'Envelope recipient must match the configured Dovecot account')
                 return
             if not re.fullmatch(r'[a-f0-9]{64}', source_key):
@@ -608,8 +628,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global ALIASES
     if not ADDRESS_RE.fullmatch(ADDRESS):
         raise RuntimeError('MAILBRIDGE_IMAP_ACCOUNT must be a lowercase email address')
+    try:
+        ALIASES = validate_aliases(os.environ.get('MAILBRIDGE_IMAP_ALIASES', ''), ADDRESS)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
     try:
         if not ipaddress.ip_address(IMAP_HOST).is_loopback:
             raise RuntimeError('MAILBRIDGE_IMAP_HOST must be a loopback address')

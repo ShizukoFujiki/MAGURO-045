@@ -83,10 +83,13 @@ attachments before it writes the shared Cloudflare acknowledgment receipt.
 For multiple mailboxes, configure one exact recipient-to-adapter entry per
 account under `mailbox_routes`. A single poller reads the shared archive and
 routes each message to its selected loopback adapter; do not start one poller
-per account. Each route has a private token file, and each Dovecot adapter still
-accepts only the exact account address it serves. Missing routes are held with
-`no-mailbox-route` and are not acknowledged. Aliases are not supported yet; each
-route recipient must currently be a separately provisioned Dovecot mailbox.
+per account. Each route has a private token file. A Dovecot adapter accepts its
+primary account address and aliases explicitly listed in
+`MAILBRIDGE_IMAP_ALIASES`. Each alias needs its own `mailbox_routes` entry
+pointing to that same adapter URL and token file. An alias shares the primary
+mailbox, credentials, and API access; it is not a separate inbox or login.
+Missing routes are held with `no-mailbox-route` and are not acknowledged. No
+production aliases are currently configured.
 
 Example for the isolated Claude staging mailbox:
 
@@ -107,6 +110,12 @@ Junk-folder acceptance. The route check verified that Claude uses its assigned
 adapter and an unmapped Auroraixion message remains held without an archive
 receipt. Tests used the private Dovecot instance and an in-process fake archive;
 they did not contact Cloudflare or production.
+
+Alias acceptance used a temporary loopback adapter process mapping the legacy
+`codex@hymecymeyseh.fun` address to Claude's staging Maildir. The single poller
+imported and acknowledged the synthetic message once, and an alias-configured
+terminal client saw it in the same inbox. This mapping existed only for the test
+process; it did not change the persistent staging unit or assign a real alias.
 
 Do not change a live poller to `dovecot-imap-api` or run a second poller against
 the shared Cloudflare KV archive until the administrator confirms a single
