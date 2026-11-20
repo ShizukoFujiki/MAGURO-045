@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HTTP adapter exposing isolated Dovecot read and draft operations to Mailbridge clients."""
 from datetime import datetime, timezone
+from email.header import decode_header, make_header
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -19,6 +20,8 @@ import stat
 import ssl
 import sys
 import secrets
+import subprocess
+import threading
 from urllib.parse import quote, unquote, urlsplit
 
 from import_eml import ALLOWED_RECIPIENTS, HTMLText, parse_eml
@@ -31,6 +34,9 @@ IMAP_HOST = os.environ.get('MAILBRIDGE_IMAP_HOST', '127.0.0.1')
 IMAP_TLS_NAME = os.environ.get('MAILBRIDGE_IMAP_TLS_NAME', 'localhost')
 IMAP_PASSWORD_FILE = Path(os.environ.get('MAILBRIDGE_IMAP_PASSWORD_FILE', BASE / 'pilot-password'))
 IMAP_CA_FILE = Path(os.environ.get('MAILBRIDGE_IMAP_CA_FILE', BASE / 'certs/server.pem'))
+OUTBOUND_ENABLED = False
+SENDMAIL_PATH = Path(os.environ.get('MAILBRIDGE_SENDMAIL_PATH', '/usr/sbin/sendmail'))
+DELIVERY_LOCK = threading.Lock()
 
 
 def configured_port(variable, default, minimum=1):
@@ -45,7 +51,7 @@ def configured_port(variable, default, minimum=1):
 
 IMAPS_PORT = configured_port('MAILBRIDGE_IMAPS_PORT', 19993)
 HTTP_PORT = configured_port('MAILBRIDGE_IMAP_API_PORT', 8789, minimum=1024)
-FOLDERS = ('INBOX', 'Sent', 'Drafts', 'Junk', 'Projects')
+FOLDERS = ('INBOX', 'Drafts', 'Junk', 'Projects', 'Outbox', 'Sent')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
 ADDRESS_RE = re.compile(r'[a-z0-9._+\-]+@[a-z0-9.\-]+\Z')
 ALIASES = frozenset()
@@ -213,11 +219,99 @@ def move_to_junk(client, mid):
         return
     if folder != 'INBOX':
         raise PermissionError('Only inbox messages can be moved to Junk')
-    if client.select('INBOX')[0] != 'OK':
-        raise RuntimeError('Dovecot INBOX is unavailable')
-    status, detail = client.uid('MOVE', uid, 'Junk')
+    move_message(client, folder, uid, 'Junk')
+
+
+def ensure_folder(client, folder):
+    status, _ = client.select(folder)
+    if status == 'OK':
+        return
+    status, detail = client.create(folder)
+    if status != 'OK' and b'already exists' not in b' '.join(detail or []):
+        raise RuntimeError('Dovecot could not create mailbox folder ' + folder)
+    if client.select(folder)[0] != 'OK':
+        raise RuntimeError('Dovecot mailbox folder is unavailable: ' + folder)
+
+
+def move_message(client, source, uid, destination):
+    ensure_folder(client, destination)
+    if client.select(source)[0] != 'OK':
+        raise RuntimeError('Dovecot source folder is unavailable: ' + source)
+    status, detail = client.uid('MOVE', uid, destination)
     if status != 'OK':
-        raise RuntimeError('Dovecot could not move the message to Junk: ' + str(detail)[:120])
+        raise RuntimeError('Dovecot could not move the message: ' + str(detail)[:120])
+
+
+def delivery_state(client, mid):
+    location = mailbox_index(client).get(mid)
+    if not location:
+        raise KeyError('Message not found')
+    folder = location[0]
+    if folder == 'Sent':
+        return 'queued'
+    if folder == 'Outbox':
+        return 'attempted'
+    if folder == 'Drafts':
+        return 'not_submitted'
+    raise PermissionError('Only a saved draft can be submitted')
+
+
+def submit_draft(client, mid, sender, recipient, subject, filename):
+    if not OUTBOUND_ENABLED:
+        raise PermissionError('Internet submission is disabled for this adapter')
+    if not owns_address(sender) or not ADDRESS_RE.fullmatch(recipient):
+        raise PermissionError('Sender is not owned by this mailbox')
+    location = mailbox_index(client).get(mid)
+    if not location:
+        raise KeyError('Message not found')
+    folder, _, uid = location
+    if folder == 'Sent':
+        raise FileExistsError('Delivery already queued; check delivery-status before retrying')
+    if folder == 'Outbox':
+        raise FileExistsError('Delivery already attempted; check delivery-status before retrying')
+    if folder != 'Drafts':
+        raise PermissionError('Only a saved draft can be submitted')
+    raw, _ = fetch_raw(client, folder, uid)
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    from_headers = message.get_all('From', [])
+    to_headers = message.get_all('To', [])
+    if (len(from_headers) != 1 or len(from_headers[0].addresses) != 1
+            or from_headers[0].addresses[0].addr_spec.lower() != sender
+            or len(to_headers) != 1 or len(to_headers[0].addresses) != 1
+            or to_headers[0].addresses[0].addr_spec.lower() != recipient
+            or len(message.get_all('X-Mailbridge-Pilot-ID', [])) != 1
+            or str(message['X-Mailbridge-Pilot-ID']).strip() != mid):
+        raise ValueError('Draft sender, recipient, or identity does not match the submission')
+    stored_subject = str(message['Subject']) if message['Subject'] else ''
+    expected_subject = str(make_header(decode_header(subject)))
+    if stored_subject != expected_subject:
+        raise ValueError('Draft subject does not match the submission')
+    metadata, _, attachments = parse_message(raw)
+    expected_filename = filename
+    stored_filename = unquote(metadata.get('filename', ''))
+    if (expected_filename != stored_filename
+            or (bool(expected_filename) != bool(attachments))):
+        raise ValueError('Draft attachments do not match the submission')
+
+    # Moving to Outbox commits the one-shot attempt state before invoking Postfix.
+    move_message(client, 'Drafts', uid, 'Outbox')
+    outbox = mailbox_index(client).get(mid)
+    if not outbox or outbox[0] != 'Outbox':
+        raise RuntimeError('Draft was moved but its Outbox state could not be verified')
+    status, _, outbox_uid = outbox
+    try:
+        queued = subprocess.run([str(SENDMAIL_PATH), '-i', '-f', sender, recipient],
+                                input=raw, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError('Postfix did not confirm queue acceptance; delivery remains attempted') from None
+    if queued.returncode != 0:
+        raise RuntimeError('Postfix did not confirm queue acceptance; delivery remains attempted')
+    move_message(client, 'Outbox', outbox_uid, 'Sent')
+    sent = mailbox_index(client).get(mid)
+    if not sent or sent[0] != 'Sent':
+        raise RuntimeError('Postfix accepted the message but Sent state could not be verified')
+    return 'queued'
 
 
 def draft_location(client, draft_id):
@@ -407,6 +501,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/v1/health':
             features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
                         'drafts', 'raw-inbound-import']
+            if OUTBOUND_ENABLED:
+                features.append('postfix-outbound')
             if ALIASES:
                 features.append('mailbox-aliases')
             data = json.dumps({'status': 'ok', 'features': features}).encode()
@@ -426,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             tail = path[len(prefix):]
             message, sep, resource = tail.partition('/')
             if (not ID_RE.fullmatch(message) or
-                    (sep and resource not in ('metadata', 'attachment', 'attachments') and
+                    (sep and resource not in ('metadata', 'attachment', 'attachments', 'delivery-status') and
                      not re.fullmatch(r'attachments/[0-9]{1,6}', resource))):
                 self.error(404, 'Not found')
                 return
@@ -435,6 +531,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(404, 'Not found')
                 return
             folder, _, uid = location
+            if resource == 'delivery-status' and sep:
+                try:
+                    state = delivery_state(client, message)
+                except PermissionError:
+                    self.error(409, 'Message is not an outbound draft')
+                    return
+                self.respond(200, 'application/json', json.dumps({'status': state}).encode())
+                return
             raw, _ = fetch_raw(client, folder, uid)
             metadata, body, attachments = parse_message(raw)
             metadata['folder'] = folder
@@ -517,6 +621,38 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(409, str(exc))
             except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
                 self.error(503, 'Dovecot could not move message to Junk: ' + str(exc))
+            finally:
+                if client is not None:
+                    try:
+                        client.logout()
+                    except (imaplib.IMAP4.error, OSError):
+                        pass
+            return
+        deliver = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/deliver', path)
+        if deliver:
+            if not OUTBOUND_ENABLED:
+                self.error(409, 'Internet submission is disabled for this adapter')
+                return
+            if self.headers.get('Content-Length') != '0':
+                self.error(400, 'Delivery request body must be empty')
+                return
+            sender = self.headers.get('X-Mailbridge-From', '').lower()
+            recipient = self.headers.get('X-Mailbridge-To', '').lower()
+            subject = self.headers.get('X-Mailbridge-Subject', '')
+            filename = unquote(self.headers.get('X-Mailbridge-Filename', ''))
+            client = None
+            try:
+                with DELIVERY_LOCK:
+                    client = connect_mailbox()
+                    state = submit_draft(client, deliver.group(1), sender, recipient,
+                                         subject, filename)
+                self.respond(202, 'application/json', json.dumps({'status': state}).encode())
+            except KeyError:
+                self.error(404, 'Draft not found')
+            except (PermissionError, FileExistsError, ValueError) as exc:
+                self.error(409, str(exc))
+            except (imaplib.IMAP4.error, OSError, RuntimeError) as exc:
+                self.error(502, 'Delivery attempt did not confirm queue acceptance: ' + str(exc))
             finally:
                 if client is not None:
                     try:
@@ -628,13 +764,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global ALIASES
+    global ALIASES, OUTBOUND_ENABLED
     if not ADDRESS_RE.fullmatch(ADDRESS):
         raise RuntimeError('MAILBRIDGE_IMAP_ACCOUNT must be a lowercase email address')
     try:
         ALIASES = validate_aliases(os.environ.get('MAILBRIDGE_IMAP_ALIASES', ''), ADDRESS)
     except ValueError as exc:
         raise RuntimeError(str(exc)) from None
+    outbound = os.environ.get('MAILBRIDGE_ENABLE_OUTBOUND', '0')
+    if outbound not in ('0', '1'):
+        raise RuntimeError('MAILBRIDGE_ENABLE_OUTBOUND must be 0 or 1')
+    OUTBOUND_ENABLED = outbound == '1'
+    if OUTBOUND_ENABLED:
+        try:
+            sendmail_info = SENDMAIL_PATH.stat()
+        except OSError:
+            raise RuntimeError('Configured sendmail executable is unavailable') from None
+        if (not SENDMAIL_PATH.is_absolute() or not stat.S_ISREG(sendmail_info.st_mode)
+                or not os.access(SENDMAIL_PATH, os.X_OK)):
+            raise RuntimeError('Configured sendmail path must be an absolute executable file')
     try:
         if not ipaddress.ip_address(IMAP_HOST).is_loopback:
             raise RuntimeError('MAILBRIDGE_IMAP_HOST must be a loopback address')

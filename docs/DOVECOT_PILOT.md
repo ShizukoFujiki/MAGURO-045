@@ -118,6 +118,7 @@ The staging settings are:
 | Credential file path | `.runtime/dovecot-claude-staging/claude-password`, mode 0600. Do not disclose its contents. |
 | Adapter paths and port | Token file `.runtime/imap-api-sidecar-claude.token`, mode 0600; runtime `.runtime/dovecot-claude-staging`; loopback API port `8790`. |
 | Account scope | Separate disposable Dovecot runtime. Synthetic LMTP only; no public SMTP listener. |
+| Outbound adapter setting | `MAILBRIDGE_ENABLE_OUTBOUND=0` by default. The optional send path requires an explicit `1` and an absolute executable `MAILBRIDGE_SENDMAIL_PATH`; the persistent staging unit stays disabled. |
 
 The staging units are `mailbridge-dovecot-claude-staging.service` and
 `mailbridge-imap-api-sidecar-claude.service`. A retry acceptance check against a
@@ -183,7 +184,15 @@ the disposable runtime test are ready.
 4. Connect the C API to that same authoritative backend. Do not activate a second
    unrelated live mailbox view. Reconcile preserved historical originals and
    internal messages before cutover.
-5. Install the replacement router and repeat LAN/WAN checks. Provision public
+5. The adapter now has an opt-in Postfix queue handoff. It moves a draft to
+   `Outbox` before invoking sendmail, records queue acceptance by moving it to
+   `Sent`, and refuses retries once an attempt is recorded. A failed or timed-out
+   send remains `Outbox` and requires operator review because queue acceptance
+   may be uncertain. The persistent Claude staging unit does not enable this
+   feature. It still needs an isolated fake-sendmail acceptance run before anyone
+   enables it; this does not configure public SMTP submission or prove recipient
+   delivery.
+6. Install the replacement router and repeat LAN/WAN checks. Provision public
    hostname DNS, a trusted renewing certificate, and narrowly scoped forwarding
    for 993/587. Verify from outside the LAN with actual desktop and phone clients.
 6. Pilot one actual mailbox, confirm external sending/receiving, multiple
