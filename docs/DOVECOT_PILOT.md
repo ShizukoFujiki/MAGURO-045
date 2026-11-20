@@ -189,9 +189,12 @@ the disposable runtime test are ready.
    `Sent`, and refuses retries once an attempt is recorded. A failed or timed-out
    send remains `Outbox` and requires operator review because queue acceptance
    may be uncertain. The persistent Claude staging unit does not enable this
-   feature. It still needs an isolated fake-sendmail acceptance run before anyone
-   enables it; this does not configure public SMTP submission or prove recipient
-   delivery.
+   feature. On 2026-11-19, `tests/claude_staging_outbound_acceptance.py` passed
+   against the isolated Claude Maildir with a blocking fake sendmail executable:
+   the test observed `attempted` before fake queue acceptance, `queued` after
+   acceptance, verified the message and attachment, and confirmed a retry did
+   not invoke sendmail again. It made no Internet send. This does not configure
+   public SMTP submission or prove recipient delivery.
 6. Install the replacement router and repeat LAN/WAN checks. Provision public
    hostname DNS, a trusted renewing certificate, and narrowly scoped forwarding
    for 993/587. Verify from outside the LAN with actual desktop and phone clients.
