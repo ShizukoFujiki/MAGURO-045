@@ -167,24 +167,31 @@ parses the draft and verifies sender-map lookups via
 rejection. DATA is blocked until visible From-header ownership enforcement and
 the disposable runtime test are ready.
 
-1. Follow the planning-only [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
+1. **Administrator installation remains pending.** Follow the planning-only
+   [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
    before preparing an administrator installer. maildev does not have sudo
    access. Package/service impact and the existing Postfix baseline must be
    reviewed so installation cannot unintentionally replace configuration or
    start public listeners before authentication/TLS are ready.
-2. Integrate Postfix submission with Dovecot authentication, encrypted port 587,
-   explicit sender ownership, and the existing authenticated outgoing relay.
-   Test unauthenticated relay denial and unauthorized sender rejection before
-   any external sends. This pilot does not test Postfix or actual AOL delivery.
-3. Runtime-verify the optional poller raw-message backend against an isolated
-   Dovecot account. Confirm original MIME delivery, source-key idempotency,
-   readback/ack ordering, retry recovery, and terminal-client draft/read-state
-   behavior before considering any live archive consumer. Then add client-visible
-   Junk handling and account/alias routing.
-4. Connect the C API to that same authoritative backend. Do not activate a second
-   unrelated live mailbox view. Reconcile preserved historical originals and
-   internal messages before cutover.
-5. The adapter now has an opt-in Postfix queue handoff. It moves a draft to
+2. **Standard SMTP submission remains pending.** Integrate Postfix submission
+   with Dovecot authentication, encrypted client access, explicit sender
+   ownership, and the existing authenticated outgoing relay. The staged
+   Postfix policy still rejects message DATA; it is not an active listener. Test
+   unauthenticated relay denial and unauthorized sender rejection before any
+   external sends. The Dovecot API's opt-in sendmail handoff below does not
+   provide an SMTP submission service for iOS or desktop mail apps.
+3. **Inbound adapter and client behavior are verified in isolation.** The
+   optional poller raw-message backend passed synthetic archive tests for
+   original-message readback, source-key idempotency, acknowledgment ordering,
+   and retry recovery. Terminal-client read state, Junk handling, and explicit
+   alias routing also passed isolated staging acceptance. The live poller still
+   uses `c-api`; no production inbound consumer or cutover was enabled.
+4. **Shared authoritative storage remains pending.** Connect the C API to the
+   same Dovecot mailbox store. Do not activate a second unrelated live mailbox
+   view. Reconcile preserved historical originals and internal messages before
+   cutover.
+5. **The adapter's sendmail handoff is implemented and fake-tested.** It moves a
+   draft to
    `Outbox` before invoking sendmail, records queue acceptance by moving it to
    `Sent`, and refuses retries once an attempt is recorded. A failed or timed-out
    send remains `Outbox` and requires operator review because queue acceptance
@@ -195,10 +202,11 @@ the disposable runtime test are ready.
    acceptance, verified the message and attachment, and confirmed a retry did
    not invoke sendmail again. It made no Internet send. This does not configure
    public SMTP submission or prove recipient delivery.
-6. Install the replacement router and repeat LAN/WAN checks. Provision public
-   hostname DNS, a trusted renewing certificate, and narrowly scoped forwarding
-   for 993/587. Verify from outside the LAN with actual desktop and phone clients.
-6. Pilot one actual mailbox, confirm external sending/receiving, multiple
+6. **Public phone/desktop access remains blocked on infrastructure.** Install the
+   replacement router and repeat LAN/WAN checks. Provision public hostname DNS,
+   a trusted renewing certificate, and narrowly scoped forwarding for 993/587.
+   Verify from outside the LAN with actual desktop and phone clients.
+7. Pilot one actual mailbox, confirm external sending/receiving, multiple
    attachment fidelity and usable HTML links, then migrate other accounts and
    verify restart/reboot and backup restoration.
 
