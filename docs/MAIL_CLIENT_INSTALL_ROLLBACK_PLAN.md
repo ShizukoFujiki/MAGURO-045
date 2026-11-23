@@ -192,6 +192,10 @@ reconcile it before resuming.
 - **Owner:** confirm hostname, public-access intent, test mailbox, and explicit
   approval before any public cutover.
 
+The step-by-step phone configuration and acceptance checklist is in
+[`IOS_MAIL_ACCEPTANCE.md`](IOS_MAIL_ACCEPTANCE.md). It must be used only after
+the production gates above pass; loopback staging is not an iPhone endpoint.
+
 The exact commands for package/service provisioning are intentionally not
 listed as ready-to-run: the host is missing verified recovery gates, and
 package post-install behavior plus the active Postfix configuration must be

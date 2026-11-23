@@ -1,5 +1,17 @@
 # Project progress
 
+### Prepare iOS Mail acceptance run sheet: 2026-11-23
+
+- Added a concrete iPhone setup and acceptance checklist with the proposed IMAP
+  993/SSL and SMTP 587/STARTTLS settings, TLS warning stop condition, external
+  network checks, multi-attachment, Sent/folder, isolation and recovery cases.
+- Linked it from the installation and rollback plan. It clearly separates the
+  loopback synthetic pilot from public client readiness and lists the remaining
+  administrator gates. No service, DNS, firewall or account settings changed.
+- The run sheet is procedural documentation only; no iPhone setup or network
+  acceptance has happened. Use it only after the hostname, trusted certificate,
+  public listeners, canonical store and recovery gates are confirmed.
+
 ### Keep pilot metadata out of outbound messages: 2026-11-23
 
 - The Dovecot staging adapter now removes its internal pilot ID, source key and
