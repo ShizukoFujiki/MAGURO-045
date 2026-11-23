@@ -20,10 +20,12 @@ a real Postfix instance needs a deliberately provisioned shared socket and
 appropriate ownership. No live account password is included here.
 
 Message DATA is deliberately rejected. Postfix sender ownership restrictions
-validate `MAIL FROM`, not the visible MIME `From:` header. Before allowing
-messages, implement and test a submission filter that enforces visible sender
-ownership, including aliases, missing/duplicate From headers and malformed
-addresses. Do not remove the DATA guard just to make a send test succeed.
+validate `MAIL FROM`, not the visible MIME `From:` header. A pilot-only Milter
+now validates visible `From` and optional `Sender` against Postfix's authenticated
+identity and explicit owner map, then captures and discards accepted synthetic
+messages. It has no delivery mode. The DATA guard remains in `main.cf`; do not
+remove it or wire the capture filter into a running Postfix instance until an
+administrator completes the documented disposable-instance runtime test.
 
 Run the read-only configuration check from the project root:
 
@@ -36,6 +38,10 @@ configuration files and query the actual `texthash` owner map. It starts no
 daemon, changes no system configuration, and sends no message. It requires
 Postfix and permission for its local socket initialization. It is a separate
 host integration check rather than a dependency of the portable C test suite.
+
+The portable Milter policy and Unix-socket protocol checks run with
+`python3 tests/submission_from_filter.py` or `make test`. They do not start
+Postfix or change the staged policy.
 
 Runtime acceptance still needs a disposable instance with prepared directories
 and service ownership. Test TLS certificate validation, no AUTH before TLS,

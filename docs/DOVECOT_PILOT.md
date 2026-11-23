@@ -164,8 +164,12 @@ with a loopback high-port listener, required STARTTLS, Dovecot SASL, exact
 envelope sender ownership and authentication-only relay rules. Installed Postfix
 parses the draft and verifies sender-map lookups via
 `python3 tests/submission_config.py`. This does not start SMTP or prove runtime
-rejection. DATA is blocked until visible From-header ownership enforcement and
-the disposable runtime test are ready.
+rejection. A pilot-only visible-From Milter and its local policy/Unix-socket
+tests are now present at `scripts/submission_from_filter.py` and
+`tests/submission_from_filter.py`. It captures and discards accepted synthetic
+messages; it has no delivery mode. DATA remains blocked in the staged Postfix
+configuration until the filter is integrated and runtime-tested in a
+disposable instance.
 
 1. **Administrator installation remains pending.** Follow the planning-only
    [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)

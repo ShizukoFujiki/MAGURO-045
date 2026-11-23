@@ -1,5 +1,20 @@
 # Project progress
 
+### Add visible-sender SMTP filter prototype: 2026-11-23
+
+- Added the existing pilot Milter and its protocol acceptance checks to this
+  branch. It binds authenticated Postfix identity to exactly one visible `From`
+  address and an optional owned `Sender`, rejects ambiguous/malformed or
+  cross-account headers, clears identity between messages, and captures then
+  discards synthetic mail. There is no delivery mode.
+- All six policy and Unix-socket protocol tests passed after rerunning outside
+  the sandbox, which had blocked AF_UNIX socket creation. The filter is not
+  wired into Postfix; the staged DATA rejection remains intact. No service,
+  queue, production config or external email was touched.
+- Next submission gate: administrator-run acceptance against a disposable
+  Postfix/Dovecot instance, followed by a separately reviewed durable mailbox
+  delivery path. The capture/discard test cannot be used for real messages.
+
 ### Prepare iOS Mail acceptance run sheet: 2026-11-23
 
 - Added a concrete iPhone setup and acceptance checklist with the proposed IMAP
