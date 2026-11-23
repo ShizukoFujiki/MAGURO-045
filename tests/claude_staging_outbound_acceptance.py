@@ -135,6 +135,9 @@ def main():
             message = BytesParser(policy=policy.default).parsebytes((fake_dir / 'message.eml').read_bytes())
             assert message['From'] == ADDRESS and message['To'] == 'recipient@example.net'
             assert str(message['Subject']) == 'Outbound acceptance ' + marker
+            for internal_header in ('X-Mailbridge-Pilot-ID', 'X-Mailbridge-Source-Key',
+                                    'X-Mailbridge-Envelope-To'):
+                assert message.get(internal_header) is None, internal_header
             files = [part for part in message.walk() if part.get_filename()]
             assert len(files) == 1 and files[0].get_payload(decode=True) == attachment.read_bytes()
             assert (fake_dir / 'started').exists()

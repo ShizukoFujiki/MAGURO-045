@@ -18,9 +18,12 @@
   envelope-routing headers from the outbound MIME copy before handing it to
   Postfix. The original mailbox copy retains the pilot ID so Sent and delivery
   status continue to resolve correctly.
-- This is a local code change only. The staging and primary mail services were
-  not changed, and no external email was sent. The acceptance suite was not run
-  in this step; outbound-header behavior still needs synthetic verification.
+- Extended and ran the fake-sendmail acceptance: the SMTP handoff had none of
+  those internal headers, retained the attachment, moved the message from
+  Outbox to Sent after queue acceptance, and rejected a retry. Delivery status
+  confirmed the Sent copy still resolves by its retained pilot ID.
+- The acceptance uses synthetic mail and a local fake sendmail only. No
+  external email was sent and no primary service or configuration was changed.
 - iOS remains blocked on the production canonical mailbox backend, approved
   account credentials and recovery, trusted public TLS/DNS/network access, and
   full backup/rollback gates. The loopback test instance is not an iOS-ready
