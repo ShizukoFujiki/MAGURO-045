@@ -1,5 +1,26 @@
 # Project progress
 
+### Dovecot staging restart and outbound queue handoff: 2026-11-23
+
+- The shared-mailbox API pilot passed `make test` and `make test-dovecot-pilot`
+  in the validation checkout. It verified the C API -> private adapter ->
+  hostname-verified TLS IMAP path, account isolation, raw MIME preservation,
+  folder moves/deletion visibility and unchanged unread state. No live mailbox
+  or production service was changed.
+- The Claude staging send acceptance initially failed with HTTP 503 because the
+  isolated Dovecot service was not listening. Its user service was repeatedly
+  restarting: Dovecot changes its loopback `run` directory to mode 0755, while
+  the launcher required 0700 on every restart. The parent runtime remains 0700.
+- Updated the launcher to recognize only Dovecot's exact 0755 `run` mode under
+  the private parent and restore it to 0700 before launch. Other open modes and
+  symlinks still fail closed. Four permission regression tests pass; the
+  launcher restarted successfully and the fake-sendmail acceptance passed
+  again, verifying Drafts -> Outbox -> Sent, attachment integrity and duplicate
+  send prevention. The sink is local and synthetic; no Internet mail was sent.
+- The staging Dovecot service is active on loopback again. The actual client
+  milestone is still blocked on public TLS/DNS/network exposure, production
+  mailbox/store integration, and administrator-approved rollout/recovery work.
+
 ### Align inbound authentication with Cloudflare DMARC results: 2026-11-14
 
 - Reviewed Cloudflare's current Email Routing documentation and compared it to

@@ -14,6 +14,7 @@ test: build/mailbridge
 	python3 tests/review_inbound.py
 	python3 tests/local_access.py
 	python3 tests/client_links.py
+	python3 tests/claude_staging_runtime_permissions.py
 clean:
 	rm -rf build
 .PHONY: all test clean

@@ -37,6 +37,21 @@ def private_file(path, data):
         os.fsync(target.fileno())
 
 
+def private_runtime_directory(path, *, dovecot_base=False):
+    path = Path(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise RuntimeError(f'Claude staging directory is unsafe: {path}')
+    # Dovecot changes base_dir to 0755 when it starts. Its parent remains 0700,
+    # so other users cannot traverse into it. Restore 0700 before each launch.
+    if dovecot_base and stat.S_IMODE(info.st_mode) == 0o755:
+        os.chmod(path, 0o700)
+        info = path.lstat()
+    if info.st_mode & 0o077:
+        raise RuntimeError(f'Claude staging directory is unsafe: {path}')
+
+
 def stop(signum, frame):
     del signum, frame
     if child and child.poll() is None:
@@ -55,10 +70,7 @@ def prepare():
         raise RuntimeError('Claude staging runtime must be a private directory owned by maildev')
     for name in ('run', 'state', 'mail', 'certs'):
         path = BASE / name
-        path.mkdir(mode=0o700, exist_ok=True)
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise RuntimeError(f'Claude staging directory is unsafe: {path}')
+        private_runtime_directory(path, dovecot_base=(name == 'run'))
 
     user = pwd.getpwuid(os.getuid()).pw_name
     group = grp.getgrgid(os.getgid()).gr_name
