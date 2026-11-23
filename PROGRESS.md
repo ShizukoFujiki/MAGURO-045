@@ -1,5 +1,19 @@
 # Project progress
 
+### Keep pilot metadata out of outbound messages: 2026-11-23
+
+- The Dovecot staging adapter now removes its internal pilot ID, source key and
+  envelope-routing headers from the outbound MIME copy before handing it to
+  Postfix. The original mailbox copy retains the pilot ID so Sent and delivery
+  status continue to resolve correctly.
+- This is a local code change only. The staging and primary mail services were
+  not changed, and no external email was sent. The acceptance suite was not run
+  in this step; outbound-header behavior still needs synthetic verification.
+- iOS remains blocked on the production canonical mailbox backend, approved
+  account credentials and recovery, trusted public TLS/DNS/network access, and
+  full backup/rollback gates. The loopback test instance is not an iOS-ready
+  endpoint.
+
 ### Dovecot staging restart and outbound queue handoff: 2026-11-23
 
 - The shared-mailbox API pilot passed `make test` and `make test-dovecot-pilot`

@@ -293,6 +293,14 @@ def submit_draft(client, mid, sender, recipient, subject, filename):
             or (bool(expected_filename) != bool(attachments))):
         raise ValueError('Draft attachments do not match the submission')
 
+    # Keep Mailbridge's identity and inbound-routing metadata on the mailbox
+    # copy, but do not disclose pilot headers to an external recipient.
+    for header in ('X-Mailbridge-Pilot-ID', 'X-Mailbridge-Source-Key',
+                   'X-Mailbridge-Envelope-To'):
+        if header in message:
+            del message[header]
+    outbound_raw = message.as_bytes(policy=policy.SMTP)
+
     # Moving to Outbox commits the one-shot attempt state before invoking Postfix.
     move_message(client, 'Drafts', uid, 'Outbox')
     outbox = mailbox_index(client).get(mid)
@@ -301,7 +309,7 @@ def submit_draft(client, mid, sender, recipient, subject, filename):
     status, _, outbox_uid = outbox
     try:
         queued = subprocess.run([str(SENDMAIL_PATH), '-i', '-f', sender, recipient],
-                                input=raw, stdout=subprocess.DEVNULL,
+                                input=outbound_raw, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         raise RuntimeError('Postfix did not confirm queue acceptance; delivery remains attempted') from None
