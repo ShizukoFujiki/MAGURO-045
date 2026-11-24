@@ -11,6 +11,10 @@
   values, and included it in `make test`. Automatic timer retry and subsequent
   import status remain to be confirmed; no manual poll or live receipt write was
   performed.
+- After commit `19f336f`, a read-only state check showed the inbound timer
+  active and the service in `failed` state, which reflects its prior execution;
+  a timer retry with the repair has not yet been observed. Confirm the next run
+  and inbound status summary before considering those records recovered.
 
 ### Mail-client installation and rollback planning: 2026-11-12
 
