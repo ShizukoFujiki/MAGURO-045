@@ -22,6 +22,14 @@ check used the system resolver, not an authoritative query. These are team
 reported observations, not a fresh independent network audit. Public access
 must stay closed until the gates below are verified.
 
+An additional read-only host snapshot on November 23, 2026 found primary
+Postfix active and system Dovecot inactive. `ss -lnt` showed no listener on
+client ports 993 or 587. Separate tests were bound only to loopback: IMAPS
+19993/19994, LMTP 2024/2025, and Mailbridge APIs 8787/8788/8789. The Claude
+staging adapter on port 8790 was inactive and not listening at the time of the
+check. This confirms local protocol experiments without establishing a
+phone-reachable service; firewall, router, DNS and WAN state were not checked.
+
 ## Preferred rollout: side-by-side on the intended server
 
 Run a new Mailbridge server instance on the same physical host, beside the

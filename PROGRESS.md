@@ -1,5 +1,16 @@
 # Project progress
 
+### Refresh iOS listener baseline: 2026-11-23
+
+- A read-only host check found primary Postfix active and system Dovecot
+  inactive. There was no TCP listener on 993/587. The isolated IMAPS, LMTP and
+  Mailbridge API test ports were loopback-only; the Claude staging adapter on
+  8790 was inactive at the time of the check.
+- Recorded the snapshot in the installation plan. `ss -lnt` initially failed
+  inside the sandbox and succeeded outside it; no service, queue, DNS, firewall
+  or router settings were changed. This is a listener snapshot, not an external
+  reachability or authoritative DNS test.
+
 ### Guard the test-only Milter boundary: 2026-11-23
 
 - Extended the static Postfix configuration check to fail if any Milter is
