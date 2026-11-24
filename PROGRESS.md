@@ -1,5 +1,19 @@
 # Project progress
 
+### Test-only SMTP visible-sender prototype: 2026-11-23
+
+- Added `scripts/submission_milter.py`, an experimental Milter that requires
+  Postfix's SASL identity to own exactly one valid visible `From:` address in
+  the exact sender-owner map. Missing authentication, malformed or duplicate
+  headers, multiple addresses, and unowned/cross-account senders are rejected.
+- Added eight offline tests covering authorization cases and Milter frame
+  negotiation/decision handling. The prototype is not connected to Postfix and
+  has not been tested with a running SMTP instance. The DATA rejection guard
+  remains in place; runtime testing must use a separate capture sink and fail
+  closed if the Milter is unavailable.
+- This prototype is testing scaffolding only; production must remove or replace
+  it with reviewed enforcement before enabling submission.
+
 ### Inbound archive spool recovery: 2026-11-23
 
 - The active inbound status summary showed two unreadable local spool records;

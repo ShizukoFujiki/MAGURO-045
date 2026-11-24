@@ -25,6 +25,18 @@ messages, implement and test a submission filter that enforces visible sender
 ownership, including aliases, missing/duplicate From headers and malformed
 addresses. Do not remove the DATA guard just to make a send test succeed.
 
+An experimental Python Milter prototype is available at
+`scripts/submission_milter.py`. It compares Postfix's SASL-authenticated
+identity with exactly one syntactically valid visible `From:` address in the
+disposable sender-owner map. Its offline tests cover the Milter framing and
+authorization decisions. It is not connected to this Postfix configuration and
+has not been exercised by a running Postfix instance. Keep the DATA guard until
+an isolated runtime test routes authorized messages only to a capture sink and
+proves rejection and fail-closed behavior. This prototype is for testing only;
+remove it or replace it with the reviewed production enforcement before any
+production submission service is enabled. Production must not depend on this
+prototype.
+
 Run the read-only configuration check from the project root:
 
 ```sh
