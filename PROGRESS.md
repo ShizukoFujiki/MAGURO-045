@@ -8,9 +8,7 @@
   atomically repair incomplete copies from the retained archive. The source
   archive and acknowledgment receipts are not modified by this repair.
 - Added synthetic offline regression coverage for recovery and empty archive
-  values, and included it in `make test`. Automatic timer retry and subsequent
-  import status remain to be confirmed; no manual poll or live receipt write was
-  performed.
+  values, and included it in `make test`. No manual poll was performed.
 - After commit `19f336f`, a read-only state check showed the inbound timer
   active and the service in `failed` state, reflecting its prior execution.
 - A later local status summary showed 326 imported, 13 held, and no pending or
