@@ -30,6 +30,10 @@ def main():
         assert postconf('-h', 'smtpd_tls_auth_only') == 'yes'
         assert postconf('-h', 'smtpd_sasl_auth_enable') == 'yes'
         assert postconf('-h', 'smtpd_sasl_type') == 'dovecot'
+        # The capture-and-discard prototype is test-only and must never be
+        # enabled by the staged policy. DATA stays rejected until a delivery
+        # design is reviewed and the disposable runtime path passes.
+        assert postconf('-h', 'smtpd_milters') == ''
         assert postconf('-h', 'smtpd_sender_restrictions') == 'reject_authenticated_sender_login_mismatch'
         for parameter in ('smtpd_relay_restrictions', 'smtpd_recipient_restrictions'):
             assert postconf('-h', parameter) == 'permit_sasl_authenticated, reject'

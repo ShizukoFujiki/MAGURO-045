@@ -1,5 +1,17 @@
 # Project progress
 
+### Guard the test-only Milter boundary: 2026-11-23
+
+- Extended the static Postfix configuration check to fail if any Milter is
+  wired into the staged submission policy. It also continues to require DATA
+  rejection, so the capture-and-discard prototype cannot accidentally become a
+  delivery path.
+- `python3 tests/submission_config.py` passed. It parsed the isolated config
+  and sender map without starting a daemon or submitting mail. The production
+  Postfix instance and queue were not touched.
+- The test Milter can be retired after a separate production sender-ownership
+  and durable-delivery design is implemented and accepted.
+
 ### Add visible-sender SMTP filter prototype: 2026-11-23
 
 - Added the existing pilot Milter and its protocol acceptance checks to this
