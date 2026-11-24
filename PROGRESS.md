@@ -1,5 +1,19 @@
 # Project progress
 
+### Repair interrupted inbound spool copies: 2026-11-23
+
+- The active `mailbridge-c` inbound timer exposed two zero-byte EML files and
+  empty metadata sidecars. The poller kept retrying them because it skipped any
+  local pair that merely existed. The privacy-safe status summary identified
+  them as unreadable without displaying email headers or bodies.
+- In the isolated sidecar branch, spool files now use atomic private writes.
+  Existing pairs are checked for source key, size and state; incomplete pairs
+  are re-fetched from retained KV and repaired. Empty upstream values fail
+  closed and are not imported or acknowledged.
+- All 23 `tests/inbound_poll.py` cases pass, including repair of zero-byte
+  local files and rejection of an empty upstream object. This fix is staged
+  only; the active timer and its two spool files were not changed or retried.
+
 ### Restore isolated inbound API adapter availability: 2026-11-23
 
 - The Claude Dovecot user service was active, but its dependent HTTP adapter was

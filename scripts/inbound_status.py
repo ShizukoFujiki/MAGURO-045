@@ -56,14 +56,32 @@ def report(spool, mailbox=None):
     return sorted(rows, key=lambda row: row.get('received_at', ''), reverse=True)
 
 
+def safe_summary(spool, mailbox=None):
+    """Return statuses/reasons only; omit sender, recipient and subject data."""
+    rows = report(spool, mailbox)
+    counts = Counter(row['status'] for row in rows)
+    reasons = Counter(f"{row['status']}:{row['reason']}" for row in rows)
+    pending = [{'archive': row['archive'], 'status': row['status'],
+                'reason': row['reason'], 'received_at': row.get('received_at', '')}
+               for row in rows if row['status'] in ('waiting', 'error', 'review')]
+    return {'counts': dict(sorted(counts.items())),
+            'reasons': dict(sorted(reasons.items())),
+            'pending': pending}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--spool', type=Path, default=DEFAULT_SPOOL)
     parser.add_argument('--mailbox')
     parser.add_argument('--json', action='store_true')
+    parser.add_argument('--summary', action='store_true',
+                        help='Show counts and archive status only, omitting email headers')
     args = parser.parse_args()
     if not args.spool.is_dir():
         parser.error('Review spool does not exist')
+    if args.summary:
+        print(json.dumps(safe_summary(args.spool, args.mailbox), ensure_ascii=True, indent=2))
+        return
     rows = report(args.spool, args.mailbox)
     if args.json:
         print(json.dumps(rows, ensure_ascii=True, indent=2))

@@ -4,6 +4,10 @@
 cycle. The supplied user systemd timer runs it every five minutes. It never sends
 email, executes email instructions, opens attachments, or wakes a Codex agent.
 The installed inbound service starts the Mailbridge server service as a dependency.
+Spool copies are written atomically. If a previous interruption left an empty,
+truncated or mismatched EML/metadata pair, the poller re-fetches the retained KV
+source and repairs the private copy before screening; an empty upstream value is
+kept as an error and is never imported or acknowledged.
 
 ## Screening policy
 

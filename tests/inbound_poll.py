@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from poll_inbound import (adapter_for_recipient, cache_policy, load_config, screen,
                           timestamp, validate_mailbox_routes,
                           validate_return_path_domains)
+from fetch_inbound import fetch_pending
 from imap_api_sidecar import validate_aliases
 from import_eml import parse_eml
 
@@ -287,6 +288,57 @@ class Screening(unittest.TestCase):
         self.assertEqual(self.check(raw), 'eligible')
         with self.assertRaises(ValueError):
             parse_eml(raw.split(b'<head>')[0] + b'<script>hidden</script>', META['envelopeTo'])
+
+
+class FetchRecovery(unittest.TestCase):
+    class Archive:
+        def __init__(self, raw):
+            self.raw = raw
+            self.reads = 0
+
+        def list_keys(self, *, prefix, cursor, limit):
+            return {'keys': [{'name': 'pending/01234567-89ab-cdef-0123-456789abcdef.eml',
+                              'metadata': {'etag': 'synthetic-etag', **META}}],
+                    'cursor': None}
+
+        def get_value(self, key, *, missing_ok=False):
+            if key.startswith('processed/') and missing_ok:
+                return None
+            if key == 'pending/01234567-89ab-cdef-0123-456789abcdef.eml':
+                self.reads += 1
+                return self.raw
+            raise AssertionError('Unexpected archive key: ' + key)
+
+    def test_zero_byte_spool_pair_is_repaired_from_retained_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            raw_path = spool / '01234567-89ab-cdef-0123-456789abcdef.eml'
+            metadata_path = raw_path.with_suffix('.json')
+            raw_path.write_bytes(b'')
+            metadata_path.write_bytes(b'')
+            raw_path.chmod(0o600)
+            metadata_path.chmod(0o600)
+            archive = self.Archive(RAW)
+
+            copied = fetch_pending(archive, spool)
+
+            self.assertEqual(len(copied), 1)
+            self.assertEqual(raw_path.read_bytes(), RAW)
+            metadata = json.loads(metadata_path.read_bytes())
+            self.assertEqual(metadata['key'], 'pending/' + raw_path.name)
+            self.assertEqual(metadata['size'], len(RAW))
+            self.assertEqual(raw_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(metadata_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(archive.reads, 1)
+
+    def test_empty_upstream_object_is_not_written_as_a_valid_spool_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            archive = self.Archive(b'')
+            with self.assertRaisesRegex(ValueError, 'Archived raw message is empty'):
+                fetch_pending(archive, spool)
+            self.assertEqual(list(spool.glob('*.eml')), [])
+            self.assertEqual(list(spool.glob('*.json')), [])
 
 if __name__ == '__main__':
     unittest.main()
