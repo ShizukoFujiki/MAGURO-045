@@ -8,6 +8,12 @@
 - This restores the isolated adapter for synthetic inbound integration work.
   No message was submitted, no external email was sent, and primary Postfix,
   production polling, public listeners and mailbox data were not changed.
+- `tests/claude_staging_retry_acceptance.py` now passes against the restored
+  localhost adapter and active Dovecot pilot. With a fake archive, it verified
+  durable readback before acknowledgment, retry after a simulated receipt-write
+  failure without duplicates, recovery of a missing local receipt, and no
+  acknowledgment for an unmapped recipient. One synthetic test message remains
+  in the isolated Claude staging mailbox.
 - Native iOS access remains blocked: 8790 is a private HTTP adapter, while
   public IMAPS 993 and SMTP submission 587 are still not listening.
 
