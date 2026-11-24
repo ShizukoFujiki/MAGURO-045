@@ -1,5 +1,16 @@
 # Project progress
 
+### Restore isolated inbound API adapter availability: 2026-11-23
+
+- The Claude Dovecot user service was active, but its dependent HTTP adapter was
+  stopped. Started only `mailbridge-imap-api-sidecar-claude.service`; systemd
+  reports it active and the listener is bound to `127.0.0.1:8790`.
+- This restores the isolated adapter for synthetic inbound integration work.
+  No message was submitted, no external email was sent, and primary Postfix,
+  production polling, public listeners and mailbox data were not changed.
+- Native iOS access remains blocked: 8790 is a private HTTP adapter, while
+  public IMAPS 993 and SMTP submission 587 are still not listening.
+
 ### Refresh iOS listener baseline: 2026-11-23
 
 - A read-only host check found primary Postfix active and system Dovecot
