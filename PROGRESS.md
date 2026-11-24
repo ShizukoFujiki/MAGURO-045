@@ -1,5 +1,17 @@
 # Project progress
 
+### Inbound archive spool recovery: 2026-11-23
+
+- The active inbound status summary showed two unreadable local spool records;
+  the timer journal had repeatedly reported the same two archive IDs as errors.
+- Fixed `scripts/fetch_inbound.py` to validate the private EML/metadata pair and
+  atomically repair incomplete copies from the retained archive. The source
+  archive and acknowledgment receipts are not modified by this repair.
+- Added synthetic offline regression coverage for recovery and empty archive
+  values, and included it in `make test`. Automatic timer retry and subsequent
+  import status remain to be confirmed; no manual poll or live receipt write was
+  performed.
+
 ### Mail-client installation and rollback planning: 2026-11-12
 
 - Reviewed the latest DevOps and Auroraixion email checkpoints. Auroraixion

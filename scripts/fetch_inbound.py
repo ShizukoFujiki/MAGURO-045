@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -63,13 +64,41 @@ def prepare_spool(path):
         raise ValueError('Review spool must be a real directory owned by this user with mode 0700')
 
 
-def exclusive_write(path, data):
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, 'wb') as output:
-        output.write(data)
-        output.flush()
-        os.fsync(output.fileno())
+def private_file_bytes(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077):
+            raise ValueError('Review files must be private regular files owned by this user')
+        raw = source.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError('Review file exceeds size limit')
+        return raw
+
+
+def atomic_private_write(path, data, *, replace=False):
+    """Write a complete private file atomically so crashes leave no empty target."""
+    fd, temp_name = tempfile.mkstemp(prefix='.inbound-', dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'wb') as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        if replace:
+            os.replace(temp_name, path)
+        else:
+            os.link(temp_name, path, follow_symlinks=False)
+            os.unlink(temp_name)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def fetch_pending(client, spool, limit=100, *, listed=None):
@@ -95,36 +124,48 @@ def fetch_pending(client, spool, limit=100, *, listed=None):
             if raw_path.is_symlink() or meta_path.is_symlink():
                 raise ValueError(f'Review spool contains an unexpected symbolic link: {ident}')
             raw_exists = raw_path.exists()
-            if raw_exists and meta_path.exists():
-                continue
             if read_receipt(client, key) is not None:
                 continue
             if raw_exists:
-                info = raw_path.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise ValueError(f'Existing review file is not private and regular: {raw_path}')
-                raw_size = info.st_size
-                if raw_size > MAX_RAW:
+                local_raw = private_file_bytes(raw_path, MAX_RAW)
+                if len(local_raw) > MAX_RAW:
                     continue
             else:
-                raw = client.get_value(key)
-                if len(raw) > MAX_RAW:
-                    continue
-                raw_size = len(raw)
+                local_raw = None
+
+            metadata_ok = False
+            if meta_path.exists():
+                cached_bytes = private_file_bytes(meta_path, 65536)
+                try:
+                    cached_metadata = json.loads(cached_bytes)
+                except (json.JSONDecodeError, UnicodeError):
+                    cached_metadata = None
+                metadata_ok = (isinstance(cached_metadata, dict)
+                               and cached_metadata.get('key') == key
+                               and cached_metadata.get('state') == 'pending-review'
+                               and cached_metadata.get('size') == len(local_raw or b'')
+                               and bool(local_raw))
+            if raw_exists and metadata_ok:
+                continue
+
+            # A crash can leave an empty/truncated EML or JSON file behind.
+            # Re-fetch the retained source and atomically repair the local pair.
+            raw = client.get_value(key)
+            if not raw:
+                raise ValueError('Archived raw message is empty; local spool left for review')
+            if len(raw) > MAX_RAW:
+                continue
             metadata = {
                 'key': key,
                 'etag': item.get('metadata', {}).get('etag', ''),
-                'size': raw_size,
+                'size': len(raw),
                 'kv_metadata': item.get('metadata', {}),
                 'state': 'pending-review',
             }
             # The KV value is deliberately retained after copying.
-            if not raw_exists:
-                exclusive_write(raw_path, raw)
-            try:
-                exclusive_write(meta_path, (json.dumps(metadata, indent=2) + '\n').encode())
-            except Exception:
-                raise RuntimeError(f'Raw message {raw_path} copied, but metadata sidecar could not be written') from None
+            atomic_private_write(raw_path, raw, replace=raw_exists)
+            atomic_private_write(meta_path, (json.dumps(metadata, indent=2) + '\n').encode(),
+                                 replace=meta_path.exists())
             copied.append((raw_path, metadata))
             if len(copied) >= limit:
                 break

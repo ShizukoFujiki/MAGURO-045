@@ -9,6 +9,7 @@ test: build/mailbridge
 	python3 tests/integration.py
 	python3 tests/launcher.py
 	python3 tests/kv_api.py
+	python3 tests/fetch_inbound.py
 	python3 tests/inbound_poll.py
 	python3 tests/inbound_status.py
 	python3 tests/review_inbound.py
