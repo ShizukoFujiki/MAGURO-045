@@ -15,6 +15,11 @@
   capture sink and fail closed if the Milter is unavailable.
 - This prototype is testing scaffolding only; production must remove or replace
   it with reviewed enforcement before enabling submission.
+- `/usr/sbin/smtp-sink` is available for a future loopback capture-only Postfix
+  test. A fresh `sudo -n -l` check confirms `maildev` cannot run sudo here, so
+  Postfix/Milter integration remains an administrator task. The runbook now
+  specifies the isolated config, fail-closed behavior, capture-only routing and
+  post-test baseline checks. No Postfix daemon was started.
 
 ### Inbound archive spool recovery: 2026-11-23
 
