@@ -1,6 +1,19 @@
 # Same-host Mailbridge pilot status
 
-Updated: 2026-11-15
+Updated: 2026-11-24
+
+## Current handoff
+
+- The `maildev/same-host-pilot` branch is published in the private GitHub
+  repository at commit `0954487` so Auroraixion can review and use it. The
+  branch contains the side-by-side API, Dovecot adapter and inbound-pilot work;
+  it is not a production deployment.
+- Service, listener and backup details below are dated checkpoint evidence,
+  not a fresh host audit. No Postfix/Dovecot service, public listener or live
+  mail path was changed as part of publishing the branch.
+- The next infrastructure gate is an administrator-reviewed Postfix/Milter
+  capture test, followed by canonical mailbox integration. Phone readiness also
+  requires the separately reviewed public DNS, trusted TLS and network path.
 
 ## Primary pilot: copy of the existing Mailbridge app
 
