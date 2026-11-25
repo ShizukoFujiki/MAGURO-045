@@ -270,3 +270,16 @@ systemctl --user disable --now mailbridge-sidecar.service
 systemctl --user disable --now mailbridge-dovecot-sidecar.service
 systemctl --user disable --now mailbridge-imap-api-sidecar.service
 ```
+
+## API custom-folder listing — 2026-11-25
+
+- The Dovecot API adapter now indexes every selectable mailbox returned by
+  IMAP `LIST`, including user-created folders, rather than a fixed six-folder
+  list. It keeps the original IMAP mailbox token for reads and read-state
+  updates, and decodes quoted and modified UTF-7 mailbox names for API folder
+  metadata. Built-in Drafts, Outbox, Sent and Junk state handling remains based
+  on those exact folder names.
+- This is a code change on `maildev/same-host-pilot` (`dfc8e7e`). It has not been
+  exercised against the running staging service in this turn. The running pilot
+  and production services were not changed; custom-folder synchronization with
+  iOS remains unaccepted until the canonical-store and public-access gates pass.
