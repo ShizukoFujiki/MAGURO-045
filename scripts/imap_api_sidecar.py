@@ -133,30 +133,61 @@ def mailbox_index(client):
     return rows
 
 
+def listed_mailboxes(client):
+    """Return raw IMAP mailbox astring tokens for every selectable mailbox."""
+    status, rows = client.list()
+    if status != 'OK' or not rows:
+        raise RuntimeError('Dovecot mailbox listing failed')
+    response = re.compile(
+        rb'^\((?P<flags>[^()]*)\)[ \t]+(?:NIL|"(?:\\.|[^"\\])*")[ \t]+'
+        rb'(?P<mailbox>"(?:\\.|[^"\\])*"|[^\s]+)[ \t]*$')
+    result = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, bytes):
+            raise RuntimeError('Dovecot returned an unsupported mailbox listing')
+        match = response.fullmatch(row)
+        if not match:
+            # Do not silently omit a mailbox: that could turn a retry into a
+            # duplicate if the already-imported message was moved there.
+            raise RuntimeError('Dovecot returned an unsupported mailbox listing')
+        flags = set(match.group('flags').split())
+        if b'\\Noselect' in flags or b'\\NonExistent' in flags:
+            continue
+        mailbox = match.group('mailbox')
+        if mailbox not in seen:
+            seen.add(mailbox)
+            result.append(mailbox)
+    if not result:
+        raise RuntimeError('Dovecot has no selectable mailboxes')
+    return result
+
+
 def find_imported_source(client, source_key):
-    if client.select('INBOX', readonly=True)[0] != 'OK':
-        raise RuntimeError('Dovecot INBOX is unavailable')
-    status, rows = client.uid('SEARCH', None, 'HEADER', 'X-Mailbridge-Source-Key', source_key)
-    if status != 'OK':
-        raise RuntimeError('Dovecot source-key search failed')
     found = []
-    uids = rows[0].split() if rows and rows[0] else []
-    for uid in uids:
-        status, headers = client.uid(
-            'FETCH', uid.decode('ascii'),
-            '(BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID X-Mailbridge-Source-Key)])')
+    for mailbox in listed_mailboxes(client):
+        if client.select(mailbox, readonly=True)[0] != 'OK':
+            raise RuntimeError('Dovecot mailbox selection failed during source-key search')
+        status, rows = client.uid('SEARCH', None, 'HEADER', 'X-Mailbridge-Source-Key', source_key)
         if status != 'OK':
             raise RuntimeError('Dovecot source-key verification failed')
-        for row in headers:
-            if not isinstance(row, tuple) or not isinstance(row[1], bytes):
-                continue
-            message = BytesParser(policy=policy.default).parsebytes(row[1])
-            stored_source = message.get_all('X-Mailbridge-Source-Key', [])
-            stored_ids = message.get_all('X-Mailbridge-Pilot-ID', [])
-            if stored_source and str(stored_source[0]).strip() == source_key:
-                if not stored_ids or not ID_RE.fullmatch(str(stored_ids[0]).strip()):
-                    raise RuntimeError('Dovecot source match has no valid stable message ID')
-                found.append(str(stored_ids[0]).strip())
+        uids = rows[0].split() if rows and rows[0] else []
+        for uid in uids:
+            status, headers = client.uid(
+                'FETCH', uid.decode('ascii'),
+                '(BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID X-Mailbridge-Source-Key)])')
+            if status != 'OK':
+                raise RuntimeError('Dovecot source-key verification failed')
+            for row in headers:
+                if not isinstance(row, tuple) or not isinstance(row[1], bytes):
+                    continue
+                message = BytesParser(policy=policy.default).parsebytes(row[1])
+                stored_source = message.get_all('X-Mailbridge-Source-Key', [])
+                stored_ids = message.get_all('X-Mailbridge-Pilot-ID', [])
+                if stored_source and str(stored_source[0]).strip() == source_key:
+                    if not stored_ids or not ID_RE.fullmatch(str(stored_ids[0]).strip()):
+                        raise RuntimeError('Dovecot source match has no valid stable message ID')
+                    found.append(str(stored_ids[0]).strip())
     if len(found) > 1:
         raise RuntimeError('Multiple Dovecot messages claim the same source key')
     return found[0] if found else None

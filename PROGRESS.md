@@ -1,5 +1,17 @@
 # Project progress
 
+### Preserve inbound idempotency after mailbox moves: 2026-11-24
+
+- Found that the raw-message adapter searched only INBOX for an existing source
+  key. If a client moved a delivered message to Junk or a custom folder before
+  the archive acknowledgment recovered, a retry could append a duplicate.
+- Source lookup now lists all selectable Dovecot mailboxes and searches each;
+  unsupported LIST responses and selection/search failures stop processing
+  rather than risk a duplicate. Non-selectable folders are ignored.
+- Added four offline regression cases for Junk/custom-folder recovery,
+  non-selectable folders and malformed mailbox listings. The existing inbound
+  poller routes and live services are unchanged.
+
 ### Repair interrupted inbound spool copies: 2026-11-23
 
 - The active `mailbridge-c` inbound timer exposed two zero-byte EML files and
