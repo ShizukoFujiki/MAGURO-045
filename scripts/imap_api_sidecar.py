@@ -88,7 +88,8 @@ def connect_mailbox():
 
 def read_private_file(path, label, limit=4096):
     """Read a private secret file without following symlinks or trusting stale metadata."""
-    flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    flags = (os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0))
     try:
         fd = os.open(path, flags)
     except OSError:
