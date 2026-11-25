@@ -73,7 +73,9 @@ class LocalTLS(imaplib.IMAP4_SSL):
 
 
 def connect_mailbox():
-    password = IMAP_PASSWORD_FILE.read_text().strip()
+    password = read_private_file(IMAP_PASSWORD_FILE, 'IMAP password')
+    if not password:
+        raise RuntimeError('IMAP password file is empty')
     context = ssl.create_default_context(cafile=str(IMAP_CA_FILE))
     client = LocalTLS('localhost', IMAPS_PORT, ssl_context=context, timeout=10)
     try:
@@ -82,6 +84,33 @@ def connect_mailbox():
         client.logout()
         raise
     return client
+
+
+def read_private_file(path, label, limit=4096):
+    """Read a private secret file without following symlinks or trusting stale metadata."""
+    flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        raise RuntimeError(label + ' file is unavailable') from None
+    try:
+        info = os.fstat(fd)
+        mode = stat.S_IMODE(info.st_mode)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or mode not in (0o400, 0o600)):
+            raise RuntimeError(label + ' file must be regular, owned by this user, and mode 0400 or 0600')
+        if info.st_size > limit:
+            raise RuntimeError(label + ' file exceeds the size limit')
+        with os.fdopen(fd, 'rb', closefd=False) as source:
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            raise RuntimeError(label + ' file exceeds the size limit')
+        try:
+            return raw.decode('utf-8').strip()
+        except UnicodeDecodeError:
+            raise RuntimeError(label + ' file is not valid UTF-8') from None
+    finally:
+        os.close(fd)
 
 
 def validate_aliases(value, account):
@@ -559,8 +588,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def authorized(self):
         try:
-            token = API_TOKEN.read_text().strip()
-        except OSError:
+            token = read_private_file(API_TOKEN, 'API token')
+        except (OSError, RuntimeError):
+            return False
+        if (not 32 <= len(token) <= 256 or not token.isascii()
+                or any(char.isspace() for char in token)):
             return False
         supplied = self.headers.get('Authorization', '')
         expected = 'Bearer ' + token
@@ -889,14 +921,21 @@ def main():
         raise RuntimeError('IMAP and API ports must be different')
     for path, label in ((API_TOKEN, 'API token'), (IMAP_PASSWORD_FILE, 'IMAP password'),
                         (IMAP_CA_FILE, 'IMAP CA certificate')):
-        try:
-            info = path.lstat()
-        except OSError:
-            raise RuntimeError(label + ' file is unavailable') from None
-        if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError(label + ' path must be a regular file')
-        if label != 'IMAP CA certificate' and (info.st_uid != os.getuid() or info.st_mode & 0o077):
-            raise RuntimeError(label + ' file must be owned by this user and private (0600)')
+        if label == 'IMAP CA certificate':
+            try:
+                info = path.lstat()
+            except OSError:
+                raise RuntimeError(label + ' file is unavailable') from None
+            if not stat.S_ISREG(info.st_mode):
+                raise RuntimeError(label + ' path must be a regular file')
+            continue
+        secret = read_private_file(path, label)
+        if not secret:
+            raise RuntimeError(label + ' file is empty')
+        if label == 'API token' and (not 32 <= len(secret) <= 256
+                                     or not secret.isascii()
+                                     or any(char.isspace() for char in secret)):
+            raise RuntimeError('API token must be 32–256 non-whitespace ASCII characters')
     server = ThreadingHTTPServer(('127.0.0.1', HTTP_PORT), Handler)
     print(f'Mailbridge IMAP adapter listening on 127.0.0.1:{HTTP_PORT} '
           f'for configured account {ADDRESS}', flush=True)

@@ -134,6 +134,11 @@ The staging settings are:
 | Account scope | Separate disposable Dovecot runtime. Synthetic LMTP only; no public SMTP listener. |
 | Outbound adapter setting | `MAILBRIDGE_ENABLE_OUTBOUND=0` by default. The optional send path requires an explicit `1` and an absolute executable `MAILBRIDGE_SENDMAIL_PATH`; the persistent staging unit stays disabled. |
 
+At startup and on use, the adapter opens the API token and IMAP password without
+following symlinks, then checks that each is a regular file owned by the service
+user with mode `0400` or `0600`. The values are never included in errors or
+logs.
+
 The staging units are `mailbridge-dovecot-claude-staging.service` and
 `mailbridge-imap-api-sidecar-claude.service`. A retry acceptance check against a
 synthetic in-process archive and private spool verified that a receipt-write
