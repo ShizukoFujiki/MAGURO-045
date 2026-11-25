@@ -628,6 +628,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not any(name.casefold() == 'inbox' for name in folder_names):
                     raise RuntimeError('Dovecot mailbox listing did not include INBOX')
                 features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
+                            'imap-message-index',
                             'imap-folders', 'drafts', 'raw-inbound-import']
                 if OUTBOUND_ENABLED:
                     features.append('postfix-outbound')
@@ -654,6 +655,42 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/v1/messages':
                 ids = sorted(mailbox_index(client))
                 self.respond(200, 'application/json', json.dumps(ids).encode())
+                return
+            if path == '/v1/messages/index':
+                locations = mailbox_index(client)
+                by_folder = {}
+                for mid, location in locations.items():
+                    by_folder.setdefault(location[1], []).append((mid, location[3]))
+                indexed = []
+                for select_arg, messages in by_folder.items():
+                    if client.select(select_arg, readonly=True)[0] != 'OK':
+                        raise RuntimeError('Dovecot mailbox selection failed during metadata listing')
+                    for offset in range(0, len(messages), 10):
+                        batch = messages[offset:offset + 10]
+                        uid_set = ','.join(uid for _, uid in batch)
+                        status, fetched = client.uid('FETCH', uid_set, '(UID BODY.PEEK[] FLAGS)')
+                        if status != 'OK':
+                            raise RuntimeError('Dovecot metadata batch fetch failed')
+                        by_uid = {}
+                        for row in fetched:
+                            if (not isinstance(row, tuple) or not isinstance(row[0], bytes)
+                                    or not isinstance(row[1], bytes)):
+                                continue
+                            uid_match = re.search(rb'\bUID\s+([0-9]+)\b', row[0])
+                            flags_match = re.search(rb'\bFLAGS\s+\(([^)]*)\)', row[0], re.I)
+                            if uid_match:
+                                by_uid[uid_match.group(1).decode('ascii')] = (row[1], bool(
+                                    flags_match and b'\\Seen' in flags_match.group(1).split()))
+                        for mid, uid in batch:
+                            item = by_uid.get(uid)
+                            if item is None:
+                                # A message may disappear after mailbox_index ran.
+                                continue
+                            meta, _, attachments = parse_message(item[0])
+                            meta.update(folder=mailbox_display_name(select_arg), seen=item[1],
+                                        attachments=[quote(name, safe='') for name, _ in attachments])
+                            indexed.append({'id': mid, **meta})
+                self.respond(200, 'application/json', json.dumps(indexed).encode())
                 return
             prefix = '/v1/messages/'
             if not path.startswith(prefix):

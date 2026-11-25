@@ -129,9 +129,23 @@ class Client:
         return meta
 
     def listing(self, folder, query=None):
-        rows = []
-        for mid in json.loads(self.request('GET', 'messages')):
-            meta = self.metadata(mid)
+        health = json.loads(self.request('GET', 'health'))
+        features = health.get('features', []) if isinstance(health, dict) else []
+        if 'imap-message-index' in features:
+            rows = json.loads(self.request('GET', 'messages/index'))
+            if (not isinstance(rows, list) or any(
+                    not isinstance(row, dict) or not ID.fullmatch(str(row.get('id', '')))
+                    or not isinstance(row.get('attachments', []), list)
+                    for row in rows)):
+                raise RuntimeError('The server returned an invalid message index.')
+        else:
+            rows = []
+            for mid in json.loads(self.request('GET', 'messages')):
+                rows.append({'id': mid, **self.metadata(mid)})
+        filtered = []
+        for row in rows:
+            mid = row['id']
+            meta = row
             if folder == 'drafts' and meta.get('folder') != 'Drafts':
                 continue
             if folder == 'inbox':
@@ -156,7 +170,8 @@ class Client:
                           *(urllib.parse.unquote(name) for name in meta.get('attachments', [])), body]
                 if query.casefold() not in '\n'.join(fields).casefold():
                     continue
-            rows.append({'id': mid, **meta})
+            filtered.append(row)
+        rows = filtered
         rows.sort(key=lambda r: (r['created'], r['id']), reverse=True)
         self.rows = rows
         for i, row in enumerate(rows, 1):

@@ -328,3 +328,15 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
 - The new code is now running in the isolated Claude API adapter, not in the
   primary pilot or production. Public DNS/TLS/993/587 and canonical-store
   integration remain open for iOS readiness.
+
+## Batched terminal mailbox index — 2026-11-25
+
+- The Dovecot API adapter now advertises `imap-message-index` and serves
+  `GET /v1/messages/index`. It builds the mailbox index once and batch-fetches
+  message bytes and read flags in bounded batches per folder, returning
+  message metadata and encoded attachment names in one response.
+- The terminal client uses this endpoint only when the health capability is
+  advertised; it keeps the existing per-message API fallback for the original
+  C file-store API. This reduces repeated IMAP logins/index scans during normal
+  listing. The new path has not yet been acceptance-tested or loaded into the
+  staging service; no service was restarted for this change.

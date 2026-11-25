@@ -51,6 +51,7 @@ Back up the directory while the service is stopped. Storage is not encrypted.
 | GET | `/v1/health` | JSON status |
 | POST | `/v1/messages` | Store raw request bytes; return 201 and `{"id":"..."}` |
 | GET | `/v1/messages` | JSON array of IDs, unordered |
+| GET | `/v1/messages/index` | Optional Dovecot adapter: one-request metadata and attachment-name index |
 | GET | `/v1/messages/{id}` | Original message bytes |
 | GET | `/v1/messages/{id}/metadata` | JSON metadata bytes (404 for legacy messages) |
 | PUT | `/v1/messages/{id}/attachment` | Store or replace one attachment; return 204 |
