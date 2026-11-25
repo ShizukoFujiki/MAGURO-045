@@ -283,3 +283,13 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   exercised against the running staging service in this turn. The running pilot
   and production services were not changed; custom-folder synchronization with
   iOS remains unaccepted until the canonical-store and public-access gates pass.
+
+## Client-port readiness check — 2026-11-25
+
+- A read-only host check found Dovecot inactive and no local listener on TCP
+  993 or 587. Postfix is active, but the check found no listener on 587, so
+  this does not establish authenticated SMTP submission for mail clients.
+- This check did not query public DNS, router forwarding, or reachability from
+  outside the host. It changed no service or firewall configuration. Public
+  iOS setup remains blocked pending an administrator-provisioned IMAP and
+  submission service, trusted TLS, and a confirmed public hostname.
