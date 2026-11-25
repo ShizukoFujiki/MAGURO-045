@@ -573,14 +573,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == '/v1/health':
-            features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
-                        'drafts', 'raw-inbound-import']
-            if OUTBOUND_ENABLED:
-                features.append('postfix-outbound')
-            if ALIASES:
-                features.append('mailbox-aliases')
-            data = json.dumps({'status': 'ok', 'features': features}).encode()
-            self.respond(200, 'application/json', data)
+            health_client = None
+            try:
+                health_client = connect_mailbox()
+                if health_client.select('INBOX', readonly=True)[0] != 'OK':
+                    raise RuntimeError('Dovecot INBOX is unavailable')
+                features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
+                            'drafts', 'raw-inbound-import']
+                if OUTBOUND_ENABLED:
+                    features.append('postfix-outbound')
+                if ALIASES:
+                    features.append('mailbox-aliases')
+                data = json.dumps({'status': 'ok', 'features': features}).encode()
+                self.respond(200, 'application/json', data)
+            except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
+                self.error(503, 'Dovecot pilot unavailable: ' + str(exc))
+            finally:
+                if health_client is not None:
+                    try:
+                        health_client.logout()
+                    except (imaplib.IMAP4.error, OSError):
+                        pass
             return
         client = None
         try:

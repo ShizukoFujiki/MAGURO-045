@@ -108,6 +108,13 @@ isolated staging unit has no aliases configured. A temporary test-only alias
 process passed inbound routing and client visibility without changing that
 unit.
 
+The adapter's `/v1/health` response now authenticates to its configured IMAP
+account and selects `INBOX` before returning `status: ok`. If Dovecot is
+unavailable, authentication fails, or `INBOX` cannot be selected, the endpoint
+returns HTTP 503 instead of advertising a healthy mailbox connection. This
+checks the adapter-to-Dovecot path; it does not validate external DNS, public
+TLS, SMTP submission, or Internet delivery.
+
 The staging settings are:
 
 | Required value | Example or constraint |
