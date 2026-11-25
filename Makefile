@@ -18,6 +18,7 @@ test: build/mailbridge
 	python3 tests/submission_from_filter.py
 	python3 tests/imap_source_idempotency.py
 	python3 tests/imap_api_secret_files.py
+	python3 tests/imap_api_mailbox_index.py
 clean:
 	rm -rf build
 .PHONY: all test clean

@@ -154,20 +154,32 @@ def mailbox_index(client):
         status, result = client.uid('SEARCH', None, 'ALL')
         if status != 'OK' or not result:
             continue
-        for uid in result[0].split():
-            uid_text = uid.decode('ascii')
-            key = message_id(folder, validity, uid_text)
-            status, headers = client.uid('FETCH', uid_text,
-                                         '(BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID)])')
-            if status == 'OK':
-                for header_row in headers:
-                    if isinstance(header_row, tuple) and isinstance(header_row[1], bytes):
-                        match = re.search(rb'(?im)^X-Mailbridge-Pilot-ID:\s*([a-f0-9]{32})\s*$',
-                                          header_row[1])
-                        if match:
-                            key = match.group(1).decode('ascii')
-                        break
-            rows[key] = MailboxLocation(folder, select_arg, validity, uid.decode('ascii'))
+        uids = [uid.decode('ascii') for uid in result[0].split()]
+        status, headers = client.uid(
+            'FETCH', '1:*', '(UID BODY.PEEK[HEADER.FIELDS (X-Mailbridge-Pilot-ID)])')
+        if status != 'OK':
+            raise RuntimeError('Dovecot pilot ID header lookup failed')
+        pilot_ids = {}
+        for header_row in headers:
+            if (not isinstance(header_row, tuple) or not isinstance(header_row[0], bytes)
+                    or not isinstance(header_row[1], bytes)):
+                continue
+            uid_match = re.search(rb'\bUID\s+([0-9]+)\b', header_row[0])
+            if not uid_match:
+                continue
+            uid_text = uid_match.group(1).decode('ascii')
+            match = re.search(rb'(?im)^X-Mailbridge-Pilot-ID:\s*([a-f0-9]{32})\s*$',
+                              header_row[1])
+            if match:
+                pilot_ids[uid_text] = match.group(1).decode('ascii')
+            else:
+                pilot_ids[uid_text] = None
+        for uid_text in uids:
+            if uid_text not in pilot_ids:
+                # A concurrent delete can make a SEARCH result vanish before FETCH.
+                continue
+            key = pilot_ids[uid_text] or message_id(folder, validity, uid_text)
+            rows[key] = MailboxLocation(folder, select_arg, validity, uid_text)
     return rows
 
 
