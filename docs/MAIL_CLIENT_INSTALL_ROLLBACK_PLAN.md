@@ -19,6 +19,12 @@ addresses for `postoffice.hymecymeyseh.fun` or `mail.hymecymeyseh.fun`; this was
 not an authoritative DNS query. Router IPv6 and ISP address stability remain
 unverified. Public access must stay closed until the gates below are verified.
 
+Update November 24: the test-only visible-From Milter now passes offline policy
+tests and a local Unix-socket capture test. It has not been connected to
+Postfix. `maildev` cannot run sudo on this host, so no isolated Postfix runtime
+was started; an administrator must review the baseline and run the capture-sink
+integration gate in [the pilot runbook](../deploy/postfix-pilot/README.md).
+
 ## Preferred rollout: side-by-side on the intended server
 
 Run a new Mailbridge server instance on the same physical host, beside the
@@ -81,7 +87,7 @@ checks, not a complete production audit.
 | Area | Evidence so far | Remaining gate |
 |---|---|---|
 | IMAP | Disposable Dovecot pilot retrieved a synthetic message over encrypted IMAP; Dovecot auth checks distinguish disposable accounts. | Dovecot is currently inactive. Connect it to the canonical mailbox backend and verify real account provisioning, credentials, folders and read state. |
-| SMTP submission | Auroraixion reported isolated Postfix queue acceptance for the PR #25 test matrix. Staged submission config requires TLS/auth and rejects message DATA. | No live 587 listener. Complete visible-From ownership enforcement, Dovecot SASL integration, and delivery into the authoritative store; retain relay-denial and queue-restart checks. |
+| SMTP submission | Auroraixion reported isolated Postfix queue acceptance for the PR #25 test matrix. A test-only Milter passes offline and local capture tests, but is not connected to Postfix. Staged submission config still rejects message DATA. | No live 587 listener. Administrator must verify Milter/Postfix interoperability with the capture-only route, Dovecot SASL integration, visible-From ownership, relay denial and queue restart. Then implement delivery into the authoritative store. |
 | Trusted TLS and reachability | Local disposable certificate validation was exercised. | No 993/587 listener or system-resolver address for the selected mail hostnames. Provision and renew a trusted public certificate, then verify external reachability only after router, firewall, ISP and DNS review. |
 | Account isolation | Synthetic multi-account IMAP and SMTP-auth identity checks passed in isolated tests. | Prove real mailbox-to-login mapping and cross-account authorization against the shared canonical backend. |
 | Canonical storage and recovery | Encrypted remote listing/quota and one unique canary write/read/delete passed, per DevOps' November 10 gate report. | Independently retrieve the recovery key and restore; set/test retention; refresh full data/writer inventory; reconcile arrivals during capture; rehearse full restore and rollback. |
