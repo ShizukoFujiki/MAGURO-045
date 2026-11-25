@@ -578,6 +578,10 @@ class Handler(BaseHTTPRequestHandler):
                 health_client = connect_mailbox()
                 if health_client.select('INBOX', readonly=True)[0] != 'OK':
                     raise RuntimeError('Dovecot INBOX is unavailable')
+                folder_names = [mailbox_display_name(mailbox)
+                                for mailbox in listed_mailboxes(health_client)]
+                if not any(name.casefold() == 'inbox' for name in folder_names):
+                    raise RuntimeError('Dovecot mailbox listing did not include INBOX')
                 features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
                             'drafts', 'raw-inbound-import']
                 if OUTBOUND_ENABLED:
