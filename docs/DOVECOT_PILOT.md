@@ -95,6 +95,14 @@ replacement append new draft revisions; older revisions remain because this
 pilot Dovecot build rejects the `Deleted` flag. The staging mailbox therefore
 contains synthetic acceptance messages and draft revisions.
 
+On Nov 25, the Claude staging acceptance was rerun after the adapter health,
+custom-folder, and secret-file changes. It passed the Dovecot-backed health
+check, unread/read state, repeatable Junk move, creation and listing of an empty
+custom folder, draft creation, and attachment download/replacement. It sent no
+Internet mail. The `mailbridge-imap-api-sidecar-claude.service` unit remained
+active after the run. The check also leaves synthetic messages, drafts, and the
+`Custom Projects 2026` folder in the disposable staging mailbox.
+
 Client-triggered Junk handling is now implemented in the adapter and terminal
 client. `junk` lists the Junk folder; `junk MESSAGE_ID` moves an Inbox message
 there and can be retried safely. The route rejects drafts and sent items. The

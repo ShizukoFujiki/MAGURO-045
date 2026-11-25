@@ -279,10 +279,10 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   updates, and decodes quoted and modified UTF-7 mailbox names for API folder
   metadata. Built-in Drafts, Outbox, Sent and Junk state handling remains based
   on those exact folder names.
-- This is a code change on `maildev/same-host-pilot` (`dfc8e7e`). It has not been
-  exercised against the running staging service in this turn. The running pilot
-  and production services were not changed; custom-folder synchronization with
-  iOS remains unaccepted until the canonical-store and public-access gates pass.
+- This code first landed on `maildev/same-host-pilot` in `dfc8e7e` and was later
+  exercised against the isolated staging service in the acceptance run below.
+  Production services remain unchanged; custom-folder synchronization with iOS
+  remains unaccepted until the canonical-store and public-access gates pass.
 
 ## Client-port readiness check — 2026-11-25
 
@@ -310,5 +310,21 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   and expires Nov 19, 2027. Its SHA-256 fingerprint is
   `FB:8F:64:94:5F:43:48:E1:63:BB:A1:74:5B:3A:8C:31:49:47:D5:26:A5:6D:50:6E:2B:18:D9:0A:F5:91:76:61`.
   It remains suitable only for the loopback staging identity, not the proposed
-  public mail hostname. File presence and mode do not prove mailbox login or
-  inbound delivery; those still need staging acceptance.
+  public mail hostname. The staging check below confirmed mailbox login and
+  synthetic IMAP behavior, but not Internet inbound delivery.
+
+## Claude sidecar staging acceptance — 2026-11-25
+
+- Added targeted unit coverage for private secret-file reads and batched IMAP
+  mailbox indexing. All nine tests passed across
+  `tests/imap_api_secret_files.py`, `tests/imap_api_mailbox_index.py`, and
+  `tests/imap_source_idempotency.py`.
+- Restarted only `mailbridge-imap-api-sidecar-claude.service` to load the branch
+  code. `tests/claude_staging_client_acceptance.py` passed Dovecot-backed
+  health, unread/read state, repeatable Junk movement, an empty custom folder,
+  draft creation, and attachment download/replacement. No Internet mail was
+  sent. The adapter unit remained active after the run; the synthetic messages,
+  drafts, and `Custom Projects 2026` folder remain in the disposable mailbox.
+- The new code is now running in the isolated Claude API adapter, not in the
+  primary pilot or production. Public DNS/TLS/993/587 and canonical-store
+  integration remain open for iOS readiness.
