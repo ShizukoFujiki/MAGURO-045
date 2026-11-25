@@ -299,3 +299,16 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   loopback pilot remains separate from public access. iOS setup remains blocked
   pending a confirmed public hostname, trusted TLS, externally reachable IMAP,
   authenticated submission, and confirmation of the canonical mailbox store.
+
+## Isolated Claude staging file metadata — 2026-11-25
+
+- A metadata-only inspection found the Claude staging Dovecot config,
+  password-file path, TLS certificate, Maildir, API token-file path, and
+  Dovecot auth-token file present. The password, API token, and auth-token files
+  are mode `0600`; the Maildir is mode `0700`. No file contents were read.
+- The current staging certificate is `CN=localhost`, has SAN `DNS:localhost`,
+  and expires Nov 19, 2027. Its SHA-256 fingerprint is
+  `FB:8F:64:94:5F:43:48:E1:63:BB:A1:74:5B:3A:8C:31:49:47:D5:26:A5:6D:50:6E:2B:18:D9:0A:F5:91:76:61`.
+  It remains suitable only for the loopback staging identity, not the proposed
+  public mail hostname. File presence and mode do not prove mailbox login or
+  inbound delivery; those still need staging acceptance.
