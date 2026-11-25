@@ -22,6 +22,7 @@ import sys
 import secrets
 import subprocess
 import threading
+from typing import NamedTuple
 from urllib.parse import quote, unquote, urlsplit
 
 from import_eml import ALLOWED_RECIPIENTS, HTMLText, parse_eml
@@ -51,12 +52,18 @@ def configured_port(variable, default, minimum=1):
 
 IMAPS_PORT = configured_port('MAILBRIDGE_IMAPS_PORT', 19993)
 HTTP_PORT = configured_port('MAILBRIDGE_IMAP_API_PORT', 8789, minimum=1024)
-FOLDERS = ('INBOX', 'Drafts', 'Junk', 'Projects', 'Outbox', 'Sent')
 ID_RE = re.compile(r'[a-f0-9]{32}\Z')
 ADDRESS_RE = re.compile(r'[a-z0-9._+\-]+@[a-z0-9.\-]+\Z')
 ALIASES = frozenset()
 MAX_ATTACHMENTS = 16
 MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
+
+
+class MailboxLocation(NamedTuple):
+    folder: str
+    select_arg: bytes
+    validity: str
+    uid: str
 
 
 class LocalTLS(imaplib.IMAP4_SSL):
@@ -108,10 +115,11 @@ def message_id(folder, validity, uid):
 
 def mailbox_index(client):
     rows = {}
-    for folder in FOLDERS:
-        status, _ = client.select(folder, readonly=True)
+    for select_arg in listed_mailboxes(client):
+        folder = mailbox_display_name(select_arg)
+        status, _ = client.select(select_arg, readonly=True)
         if status != 'OK':
-            continue
+            raise RuntimeError('Dovecot mailbox selection failed during message listing')
         validity = uidvalidity(client)
         status, result = client.uid('SEARCH', None, 'ALL')
         if status != 'OK' or not result:
@@ -129,8 +137,35 @@ def mailbox_index(client):
                         if match:
                             key = match.group(1).decode('ascii')
                         break
-            rows[key] = (folder, validity, uid.decode('ascii'))
+            rows[key] = MailboxLocation(folder, select_arg, validity, uid.decode('ascii'))
     return rows
+
+
+def mailbox_display_name(token):
+    """Decode an IMAP LIST mailbox astring for display and stable IDs."""
+    if token.startswith(b'"'):
+        if not token.endswith(b'"'):
+            raise RuntimeError('Dovecot returned an invalid quoted mailbox name')
+        token = re.sub(rb'\\([\\"])', rb'\1', token[1:-1])
+    try:
+        encoded = token.decode('ascii')
+    except UnicodeDecodeError:
+        raise RuntimeError('Dovecot returned a non-ASCII mailbox token') from None
+
+    # IMAP modified UTF-7: ampersand introduces a Base64 encoded UTF-16BE
+    # sequence, with comma replacing slash and '-' terminating the sequence.
+    def decode_match(match):
+        payload = match.group(1)
+        if not payload:
+            return '&'
+        import base64
+        try:
+            data = base64.b64decode(payload.replace(',', '/') + '=' * ((-len(payload)) % 4))
+            return data.decode('utf-16-be')
+        except (ValueError, UnicodeDecodeError):
+            raise RuntimeError('Dovecot returned invalid modified UTF-7 mailbox data') from None
+
+    return re.sub(r'&([A-Za-z0-9+,]*)-', decode_match, encoded)
 
 
 def listed_mailboxes(client):
@@ -245,12 +280,12 @@ def move_to_junk(client, mid):
     location = mailbox_index(client).get(mid)
     if not location:
         raise KeyError('Message not found')
-    folder, _, uid = location
+    folder, select_arg, _, uid = location
     if folder == 'Junk':
         return
     if folder != 'INBOX':
         raise PermissionError('Only inbox messages can be moved to Junk')
-    move_message(client, folder, uid, 'Junk')
+    move_message(client, select_arg, uid, 'Junk')
 
 
 def ensure_folder(client, folder):
@@ -277,7 +312,7 @@ def delivery_state(client, mid):
     location = mailbox_index(client).get(mid)
     if not location:
         raise KeyError('Message not found')
-    folder = location[0]
+    folder = location.folder
     if folder == 'Sent':
         return 'queued'
     if folder == 'Outbox':
@@ -295,14 +330,14 @@ def submit_draft(client, mid, sender, recipient, subject, filename):
     location = mailbox_index(client).get(mid)
     if not location:
         raise KeyError('Message not found')
-    folder, _, uid = location
+    folder, select_arg, _, uid = location
     if folder == 'Sent':
         raise FileExistsError('Delivery already queued; check delivery-status before retrying')
     if folder == 'Outbox':
         raise FileExistsError('Delivery already attempted; check delivery-status before retrying')
     if folder != 'Drafts':
         raise PermissionError('Only a saved draft can be submitted')
-    raw, _ = fetch_raw(client, folder, uid)
+    raw, _ = fetch_raw(client, select_arg, uid)
     message = BytesParser(policy=policy.default).parsebytes(raw)
     from_headers = message.get_all('From', [])
     to_headers = message.get_all('To', [])
@@ -337,7 +372,7 @@ def submit_draft(client, mid, sender, recipient, subject, filename):
     outbox = mailbox_index(client).get(mid)
     if not outbox or outbox[0] != 'Outbox':
         raise RuntimeError('Draft was moved but its Outbox state could not be verified')
-    status, _, outbox_uid = outbox
+    status, _, _, outbox_uid = outbox
     try:
         queued = subprocess.run([str(SENDMAIL_PATH), '-i', '-f', sender, recipient],
                                 input=outbound_raw, stdout=subprocess.DEVNULL,
@@ -569,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
             if not location:
                 self.error(404, 'Not found')
                 return
-            folder, _, uid = location
+            folder, select_arg, _, uid = location
             if resource == 'delivery-status' and sep:
                 try:
                     state = delivery_state(client, message)
@@ -578,10 +613,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.respond(200, 'application/json', json.dumps({'status': state}).encode())
                 return
-            raw, _ = fetch_raw(client, folder, uid)
+            raw, _ = fetch_raw(client, select_arg, uid)
             metadata, body, attachments = parse_message(raw)
             metadata['folder'] = folder
-            metadata['seen'] = is_seen(client, folder, uid)
+            metadata['seen'] = is_seen(client, select_arg, uid)
             if resource == 'metadata':
                 self.respond(200, 'application/json', json.dumps(metadata).encode())
             elif resource == 'attachments':
@@ -633,8 +668,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not location:
                     self.error(404, 'Message not found')
                     return
-                folder, _, uid = location
-                mark_seen(client, folder, uid)
+                _, select_arg, _, uid = location
+                mark_seen(client, select_arg, uid)
                 self.respond(200, 'application/json', b'{"status":"seen"}')
             except KeyError:
                 self.error(404, 'Message or folder not found')
