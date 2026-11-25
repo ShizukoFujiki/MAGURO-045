@@ -54,7 +54,8 @@ def imap_search(folder, *criteria):
 def main():
     health = run_client('health')
     assert '"status": "ok"' in health
-    assert '"drafts"' in health and '"imap-seen"' in health and '"imap-junk"' in health
+    assert ('"drafts"' in health and '"imap-seen"' in health and '"imap-junk"' in health
+            and '"imap-folders"' in health)
 
     marker = secrets.token_hex(12)
     unread = EmailMessage()
@@ -87,6 +88,18 @@ def main():
     assert 'Claude staging unread check ' + marker not in run_client('inbox')
     assert not imap_search('INBOX', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)
     assert len(imap_search('Junk', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)) == 1
+
+    folder_name = 'Custom Projects 2026'
+    context = ssl.create_default_context(cafile=str(MAILBASE / 'certs/server.pem'))
+    password = (MAILBASE / 'claude-password').read_text().strip()
+    with LocalTLS('localhost', 19994, ssl_context=context, timeout=10) as client:
+        client.login(ADDRESS, password)
+        if client.select('"' + folder_name + '"', readonly=True)[0] != 'OK':
+            status, detail = client.create('"' + folder_name + '"')
+            assert status == 'OK', detail
+    folders = run_client('folders')
+    assert folder_name in folders
+    assert 'No messages.' in run_client('folder', folder_name)
 
     with tempfile.TemporaryDirectory(prefix='claude-client-acceptance-', dir=RUNTIME) as directory:
         work = Path(directory)
