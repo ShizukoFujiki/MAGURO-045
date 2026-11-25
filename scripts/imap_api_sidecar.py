@@ -583,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not any(name.casefold() == 'inbox' for name in folder_names):
                     raise RuntimeError('Dovecot mailbox listing did not include INBOX')
                 features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
-                            'drafts', 'raw-inbound-import']
+                            'imap-folders', 'drafts', 'raw-inbound-import']
                 if OUTBOUND_ENABLED:
                     features.append('postfix-outbound')
                 if ALIASES:
@@ -602,6 +602,10 @@ class Handler(BaseHTTPRequestHandler):
         client = None
         try:
             client = connect_mailbox()
+            if path == '/v1/folders':
+                names = [mailbox_display_name(mailbox) for mailbox in listed_mailboxes(client)]
+                self.respond(200, 'application/json', json.dumps(names).encode())
+                return
             if path == '/v1/messages':
                 ids = sorted(mailbox_index(client))
                 self.respond(200, 'application/json', json.dumps(ids).encode())

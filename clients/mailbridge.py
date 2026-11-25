@@ -148,6 +148,8 @@ class Client:
                     continue
             if folder == 'junk' and meta.get('folder') != 'Junk':
                 continue
+            if folder not in ('all', 'inbox', 'sent', 'drafts', 'junk') and meta.get('folder') != folder:
+                continue
             if query is not None:
                 body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
                 fields = [meta['from'], meta['to'], urllib.parse.unquote(meta['subject']),
@@ -169,6 +171,21 @@ class Client:
         if not rows:
             print('No messages.')
         return rows
+
+    def folder_names(self):
+        health = json.loads(self.request('GET', 'health'))
+        if 'imap-folders' not in health.get('features', []):
+            raise RuntimeError('The running server does not support IMAP folder listing.')
+        names = json.loads(self.request('GET', 'folders'))
+        if (not isinstance(names, list) or any(not isinstance(name, str) for name in names)
+                or len(names) != len(set(names))):
+            raise RuntimeError('The server returned an invalid folder list.')
+        return names
+
+    def list_folder(self, name):
+        if name not in self.folder_names():
+            raise ValueError('Folder not found. Run folders to see available names.')
+        return self.listing(name)
 
     def resolve(self, ref):
         if ID.fullmatch(ref):
@@ -347,8 +364,10 @@ def parser():
     init.add_argument('--ssh', default='', help='SSH destination or alias; optional')
     init.add_argument('--server-port', type=int, default=8787,
                       help='remote Mailbridge API port used by the SSH tunnel')
-    for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'drafts', 'all']:
+    for cmd in ['shell', 'connect', 'health', 'inbox', 'sent', 'drafts', 'all', 'folders']:
         sub.add_parser(cmd)
+    folder = sub.add_parser('folder', help='List messages in an IMAP folder')
+    folder.add_argument('name')
     junk = sub.add_parser('junk', help='List Junk, or move an inbox message there')
     junk.add_argument('message', nargs='?')
     opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
@@ -376,6 +395,11 @@ def execute(client, args):
     cmd = args.command
     if cmd in ('inbox', 'sent', 'drafts', 'all'):
         client.listing(cmd)
+    elif cmd == 'folders':
+        for name in client.folder_names():
+            print(safe(name))
+    elif cmd == 'folder':
+        client.list_folder(args.name)
     elif cmd == 'junk':
         if args.message:
             client.junk(args.message)
@@ -402,13 +426,13 @@ def execute(client, args):
     elif cmd == 'attach':
         client.attach(args.message, args.file)
     else:
-        raise ValueError('Use inbox, sent, all, read, send, reply, download, attach, or health')
+        raise ValueError('Use inbox, sent, all, folders, folder, read, send, reply, download, attach, or health')
 
 
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
     client.listing('inbox')
-    print('Commands: inbox, search WORDS, sent, drafts, junk [NUMBER], all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    print('Commands: inbox, search WORDS, sent, drafts, junk [NUMBER], folders, folder NAME, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()

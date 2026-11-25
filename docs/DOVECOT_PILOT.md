@@ -101,6 +101,12 @@ there and can be retried safely. The route rejects drafts and sent items. The
 synthetic staging check passed the move, repeat request, Junk/Inbox visibility,
 and draft rejection cases.
 
+The adapter now exposes selectable IMAP folder names at `GET /v1/folders` and
+advertises the `imap-folders` health feature. The terminal client adds `folders`
+to list available names and `folder "NAME"` to list messages in one, including
+empty-folder visibility in the folder list. The legacy C file-store API does
+not advertise this feature; use the Dovecot adapter endpoint for these commands.
+
 The adapter can also accept explicitly configured aliases through
 `MAILBRIDGE_IMAP_ALIASES`. An alias uses the primary mailbox's Dovecot account,
 password, and API token; it does not create a separate inbox or login. The
