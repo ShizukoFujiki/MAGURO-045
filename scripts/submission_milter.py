@@ -144,7 +144,7 @@ def run_session(sock, owners):
         send_frame(sock, CONTINUE)
 
 
-def serve(path, owners):
+def serve(path, owners, stop_event=None):
     socket_path = Path(path)
     if socket_path.exists() or socket_path.is_symlink():
         raise ValueError('Refusing to replace an existing Milter socket path')
@@ -153,8 +153,12 @@ def serve(path, owners):
         listener.bind(str(socket_path))
         os.chmod(socket_path, 0o660)
         listener.listen(8)
-        while True:
-            connection, _ = listener.accept()
+        listener.settimeout(0.2)
+        while stop_event is None or not stop_event.is_set():
+            try:
+                connection, _ = listener.accept()
+            except socket.timeout:
+                continue
             with connection:
                 try:
                     run_session(connection, owners)

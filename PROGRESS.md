@@ -7,10 +7,12 @@
   the exact sender-owner map. Missing authentication, malformed or duplicate
   headers, multiple addresses, and unowned/cross-account senders are rejected.
 - Added eight offline tests covering authorization cases and Milter frame
-  negotiation/decision handling. The prototype is not connected to Postfix and
-  has not been tested with a running SMTP instance. The DATA rejection guard
-  remains in place; runtime testing must use a separate capture sink and fail
-  closed if the Milter is unavailable.
+  negotiation/decision handling, plus a local Unix-socket test that captures an
+  authorized synthetic message to a temporary mode-0600 file and confirms a
+  cross-account message is rejected without capture. The prototype is not
+  connected to Postfix and has not been tested with a running SMTP instance.
+  The DATA rejection guard remains in place; runtime testing must use a separate
+  capture sink and fail closed if the Milter is unavailable.
 - This prototype is testing scaffolding only; production must remove or replace
   it with reviewed enforcement before enabling submission.
 

@@ -28,14 +28,16 @@ addresses. Do not remove the DATA guard just to make a send test succeed.
 An experimental Python Milter prototype is available at
 `scripts/submission_milter.py`. It compares Postfix's SASL-authenticated
 identity with exactly one syntactically valid visible `From:` address in the
-disposable sender-owner map. Its offline tests cover the Milter framing and
-authorization decisions. It is not connected to this Postfix configuration and
-has not been exercised by a running Postfix instance. Keep the DATA guard until
-an isolated runtime test routes authorized messages only to a capture sink and
-proves rejection and fail-closed behavior. This prototype is for testing only;
-remove it or replace it with the reviewed production enforcement before any
-production submission service is enabled. Production must not depend on this
-prototype.
+disposable sender-owner map. The offline policy tests pass. The optional
+`make test-submission-milter-runtime` target starts only the prototype and a
+synthetic Milter client; an accepted fixture is written to a temporary
+mode-0600 capture file, while rejected fixtures are not captured. It starts no
+Postfix daemon and sends no SMTP mail. This does not establish Postfix/Milter
+interoperability. Keep the DATA guard until an isolated Postfix runtime test
+routes authorized messages only to a capture sink and proves rejection and
+fail-closed behavior. This prototype is for testing only; remove it or replace
+it with reviewed production enforcement before any production submission
+service is enabled. Production must not depend on this prototype.
 
 Run the read-only configuration check from the project root:
 

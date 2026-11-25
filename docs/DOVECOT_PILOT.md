@@ -67,10 +67,11 @@ parses the draft and verifies sender-map lookups via
 `python3 tests/submission_config.py`. This does not start SMTP or prove runtime
 rejection. An experimental, test-only Python Milter now checks that the
 authenticated account owns exactly one valid visible From address. Its offline
-protocol and authorization tests pass, but it is not wired into the staged
-Postfix config or verified against a running SMTP instance. DATA remains
-blocked until an isolated capture-sink runtime test is ready. The prototype is
-not intended for production and must be removed or replaced before production.
+protocol and authorization tests pass, including a local Unix-socket run with a
+temporary capture sink. It is not wired into the staged Postfix config or
+verified against a running SMTP instance. DATA remains blocked until an
+isolated Postfix capture-sink runtime test is ready. The prototype is not
+intended for production and must be removed or replaced before production.
 
 1. Follow the planning-only [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
    before preparing an administrator installer. maildev does not have sudo

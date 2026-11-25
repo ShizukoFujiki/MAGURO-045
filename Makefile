@@ -16,6 +16,8 @@ test: build/mailbridge
 	python3 tests/review_inbound.py
 	python3 tests/local_access.py
 	python3 tests/client_links.py
+test-submission-milter-runtime:
+	python3 tests/submission_milter_runtime.py
 clean:
 	rm -rf build
-.PHONY: all test clean
+.PHONY: all test test-submission-milter-runtime clean
