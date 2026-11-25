@@ -286,10 +286,16 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
 
 ## Client-port readiness check — 2026-11-25
 
-- A read-only host check found Dovecot inactive and no local listener on TCP
-  993 or 587. Postfix is active, but the check found no listener on 587, so
-  this does not establish authenticated SMTP submission for mail clients.
+- The system-wide `dovecot` unit is inactive. A follow-up check confirmed the
+  separate user-level `mailbridge-dovecot-sidecar`,
+  `mailbridge-imap-api-sidecar`, `mailbridge-dovecot-claude-staging`, and
+  `mailbridge-imap-api-sidecar-claude` units are active. Loopback listeners are
+  present on IMAPS ports 19993/19994 and API ports 8789/8790.
+- No local listener was present on public-client ports 993 or 587. Postfix is
+  active, but that does not establish authenticated SMTP submission for mail
+  clients.
 - This check did not query public DNS, router forwarding, or reachability from
-  outside the host. It changed no service or firewall configuration. Public
-  iOS setup remains blocked pending an administrator-provisioned IMAP and
-  submission service, trusted TLS, and a confirmed public hostname.
+  outside the host. It changed no service or firewall configuration. The
+  loopback pilot remains separate from public access. iOS setup remains blocked
+  pending a confirmed public hostname, trusted TLS, externally reachable IMAP,
+  authenticated submission, and confirmation of the canonical mailbox store.
