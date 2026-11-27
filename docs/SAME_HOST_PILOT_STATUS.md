@@ -285,7 +285,7 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   Production services remain unchanged; custom-folder synchronization with iOS
   remains unaccepted until the canonical-store and public-access gates pass.
 
-## Client-port readiness check — 2026-11-25
+## Client-port readiness check — 2026-11-27
 
 - The system-wide `dovecot` unit is inactive. A follow-up check confirmed the
   separate user-level `mailbridge-dovecot-sidecar`,
@@ -300,6 +300,11 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   loopback pilot remains separate from public access. iOS setup remains blocked
   pending a confirmed public hostname, trusted TLS, externally reachable IMAP,
   authenticated submission, and confirmation of the canonical mailbox store.
+- A Nov 27 recheck confirmed system Dovecot inactive and Postfix active, with no
+  listener on 993 or 587. Both Claude staging user services were active; the
+  staging client and fake-sendmail tests connected only to the isolated local
+  pilot. Public DNS, router reachability, and external-client access remain
+  unverified.
 
 ## Isolated Claude staging file metadata — 2026-11-25
 
