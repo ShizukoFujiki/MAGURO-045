@@ -1,6 +1,6 @@
 # Same-host Mailbridge pilot status
 
-Updated: 2026-11-24
+Updated: 2026-11-27
 
 ## Current handoff
 
@@ -338,5 +338,17 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
 - The terminal client uses this endpoint only when the health capability is
   advertised; it keeps the existing per-message API fallback for the original
   C file-store API. This reduces repeated IMAP logins/index scans during normal
-  listing. The new path has not yet been acceptance-tested or loaded into the
-  staging service; no service was restarted for this change.
+  listing.
+
+## Batched mailbox index staging validation — 2026-11-27
+
+- Restarted only `mailbridge-imap-api-sidecar-claude.service` to load the
+  already-pushed branch code. The service remained active.
+- `python3 tests/claude_staging_client_acceptance.py` passed with the batched
+  index path: inbox listing preserved unread state; reading marked the message
+  seen; Junk movement was retryable; custom-folder listing and draft attachment
+  download/replacement worked without sending mail.
+- The acceptance used synthetic messages and drafts in the disposable Claude
+  mailbox. It did not contact Internet recipients or touch the active C service,
+  production settings, or real mail. Public DNS/TLS/993/587 and the production
+  canonical-store integration remain open for iOS readiness.

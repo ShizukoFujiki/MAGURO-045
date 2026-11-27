@@ -1,5 +1,16 @@
 # Project progress
 
+### Validate batched mailbox index in Claude staging: 2026-11-27
+
+- Restarted only the isolated Claude API adapter to load the existing branch
+  code. It remained active after the check.
+- `tests/claude_staging_client_acceptance.py` passed through the batched listing
+  path, preserving unread state and validating read, Junk, folder, and draft/
+  attachment operations. All mail was synthetic; no Internet mail was sent.
+- Production canonical-store integration and public DNS/TLS/IMAP 993/SMTP 587
+  remain blocked. The active legacy C service and production settings were not
+  changed. Details are in `docs/SAME_HOST_PILOT_STATUS.md`.
+
 ### Preserve inbound idempotency after mailbox moves: 2026-11-24
 
 - Found that the raw-message adapter searched only INBOX for an existing source
