@@ -161,9 +161,10 @@ single-consumer cutover or separate test archive is ready.
   newer draft version with the same stable pilot ID. This Dovecot build rejects
   the `\\Deleted` flag, so older versions remain stored in Drafts; reads select
   the newest version. Draft saving does not send mail.
-- Authenticated SMTP submission, live inbound routing, and the old C file-store
-  integration are not implemented. No real messages were migrated and no
-  external mail was sent.
+- A standard authenticated SMTP submission listener, live inbound routing, and
+  the old C file-store integration are not implemented. The optional API
+  `--internet` path is separate from client SMTP submission. No real messages
+  were migrated or sent during the synthetic acceptance checks.
 - The adapter uses `BODY.PEEK[]` to preserve unread state; the acceptance check
   confirmed a terminal inbox listing did not mark a synthetic message as read.
   Reproduce with `python3 tests/dovecot_sidecar_acceptance.py` and
@@ -352,3 +353,19 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   mailbox. It did not contact Internet recipients or touch the active C service,
   production settings, or real mail. Public DNS/TLS/993/587 and the production
   canonical-store integration remain open for iOS readiness.
+
+## Outbox duplicate-state repair — 2026-11-27
+
+- The synthetic outbound acceptance exposed that older appended Drafts versions
+  with the same stable pilot ID could hide a newer Outbox copy, depending on
+  IMAP LIST order. The mailbox index now resolves the intended state order
+  deterministically: Sent, then Outbox, then Drafts. Duplicate IDs across
+  unrelated folders fail closed.
+- `python3 tests/imap_api_mailbox_index.py` and
+  `python3 tests/claude_staging_outbound_acceptance.py` passed. The latter used
+  a fake sendmail executable, verified the attempted-to-Sent transition and
+  duplicate-send refusal, and sent no Internet mail. The attempted staging
+  messages are synthetic only.
+- This repairs the optional API draft-submission state flow. It does not add an
+  authenticated SMTP client listener or public port 587; iOS client submission
+  remains blocked on that separate service and the other public-access gates.

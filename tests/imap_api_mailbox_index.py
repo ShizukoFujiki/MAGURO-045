@@ -50,6 +50,36 @@ class FakeIMAP:
         raise AssertionError('Unexpected IMAP command')
 
 
+class DuplicateStateIMAP:
+    def __init__(self, folders):
+        self.folders = folders
+        self.selected = None
+
+    def list(self):
+        # Deliberately put the advanced state first; LIST order must not decide
+        # whether a stale Drafts version hides the Outbox/Sent copy.
+        return 'OK', [f'(\\HasNoChildren) "/" {name}'.encode()
+                      for name in self.folders]
+
+    def select(self, mailbox, readonly=False):
+        self.selected = mailbox.decode('ascii') if isinstance(mailbox, bytes) else mailbox
+        return 'OK', [b'1']
+
+    def response(self, name):
+        return name, [b'42']
+
+    def uid(self, command, *args):
+        if command == 'SEARCH':
+            return 'OK', [b'1'] if self.folders[self.selected] else [b'']
+        if command == 'FETCH':
+            pilot_id = self.folders[self.selected]
+            if not pilot_id:
+                return 'OK', [b')']
+            header = f'X-Mailbridge-Pilot-ID: {pilot_id}\r\n\r\n'.encode()
+            return 'OK', [(b'1 (UID 1 BODY[HEADER.FIELDS] {48}', header), b')']
+        raise AssertionError('Unexpected IMAP command')
+
+
 class MailboxIndexTests(unittest.TestCase):
     def test_fetches_headers_once_per_folder_and_indexes_custom_folder(self):
         client = FakeIMAP()
@@ -61,6 +91,20 @@ class MailboxIndexTests(unittest.TestCase):
         self.assertEqual(rows[fallback_id].uid, '9')
         self.assertEqual(rows[CUSTOM_ID].folder, 'Custom Projects 2026')
         self.assertEqual(rows[CUSTOM_ID].select_arg, CUSTOM_TOKEN)
+
+    def test_submission_state_beats_stale_draft_versions_independent_of_list_order(self):
+        for folders, expected in [
+            ({'Outbox': PILOT_ID, 'Drafts': PILOT_ID}, 'Outbox'),
+            ({'Sent': PILOT_ID, 'Drafts': PILOT_ID}, 'Sent'),
+        ]:
+            with self.subTest(expected=expected):
+                rows = mailbox_index(DuplicateStateIMAP(folders))
+                self.assertEqual(rows[PILOT_ID].folder, expected)
+
+    def test_duplicate_identity_across_unrelated_folders_fails_closed(self):
+        client = DuplicateStateIMAP({'INBOX': PILOT_ID, 'Archive': PILOT_ID})
+        with self.assertRaisesRegex(RuntimeError, 'Duplicate pilot message identity'):
+            mailbox_index(client)
 
 
 if __name__ == '__main__':

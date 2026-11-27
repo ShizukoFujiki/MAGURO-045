@@ -143,6 +143,13 @@ def message_id(folder, validity, uid):
     return hashlib.sha256(source).hexdigest()[:32]
 
 
+def mailbox_state_priority(folder):
+    # Draft updates append snapshots with the same stable pilot ID. Once a
+    # submission advances, the state folder must take precedence over those
+    # older Drafts copies regardless of IMAP LIST ordering.
+    return {'Drafts': 1, 'Outbox': 2, 'Sent': 3}.get(folder, 0)
+
+
 def mailbox_index(client):
     rows = {}
     for select_arg in listed_mailboxes(client):
@@ -179,7 +186,20 @@ def mailbox_index(client):
                 # A concurrent delete can make a SEARCH result vanish before FETCH.
                 continue
             key = pilot_ids[uid_text] or message_id(folder, validity, uid_text)
-            rows[key] = MailboxLocation(folder, select_arg, validity, uid_text)
+            location = MailboxLocation(folder, select_arg, validity, uid_text)
+            existing = rows.get(key)
+            if existing is None:
+                rows[key] = location
+            elif existing.folder == folder:
+                # Repeated draft snapshots in one folder use the newest UID.
+                if int(uid_text) > int(existing.uid):
+                    rows[key] = location
+            elif (mailbox_state_priority(folder) > 0
+                  and mailbox_state_priority(existing.folder) > 0):
+                if mailbox_state_priority(folder) > mailbox_state_priority(existing.folder):
+                    rows[key] = location
+            else:
+                raise RuntimeError('Duplicate pilot message identity across mailboxes')
     return rows
 
 
