@@ -8,7 +8,8 @@ from pathlib import Path
 import sys
 
 from ack_inbound import acknowledge, private_bytes
-from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, prepare_spool, read_receipt, exclusive_write
+from fetch_inbound import (CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW,
+                           atomic_private_write, prepare_spool, read_receipt)
 from import_eml import import_message, parse_eml
 from poll_inbound import ROOT, load_config, screen, timestamp
 
@@ -43,7 +44,7 @@ def review(client, spool, key, config, token, *, do_import=False, url='http://12
             if private_bytes(path, MAX_RAW) != raw:
                 raise ValueError('Local and remote originals differ; import refused')
         else:
-            exclusive_write(path, raw)
+            atomic_private_write(path, raw)
         receipt = read_receipt(client, key)
         if receipt is None and path.with_suffix('.ack.json').exists():
             receipt = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))

@@ -369,3 +369,8 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
 - This repairs the optional API draft-submission state flow. It does not add an
   authenticated SMTP client listener or public port 587; iOS client submission
   remains blocked on that separate service and the other public-access gates.
+- The full `make test` suite also passes. Two stale repository issues found by
+  that run were corrected: inbound review now uses the existing atomic private
+  spool writer, and the link test fixture returns the JSON health response
+  expected by the current client. These changes do not alter live inbound or
+  outbound mail routing.
