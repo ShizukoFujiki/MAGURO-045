@@ -6,6 +6,11 @@ to copy a token: the installed `mailbridge` command loads the shared token.
 All enabled users can inspect all mailboxes and send as any mailbox. Mailbox
 selection is a convenience filter, not an access restriction.
 
+The unfiltered `all` view and `search --folder all` require local administrator
+privileges (`sudo` on Ubuntu). Inbox and Sent views remain available normally.
+This CLI guard does not change the server's shared-token permissions; explicit
+`--mailbox` selection remains shared access, not a security boundary.
+
 The launcher prefers a mode-0600 token copy at `~/.mailbridge/shared.token`, owned
 by the login user. The installer provisions and refreshes these copies so Codex
 sessions can read credentials within their own home workspace without `/etc`
@@ -101,8 +106,9 @@ search invoice
 search "meeting tomorrow"
 read 1
 sent
-all
 ```
+
+To use the unfiltered `all` view, exit the shell and run `sudo mailbridge all`.
 
 Search defaults to the selected inbox. It matches a case-insensitive literal
 phrase in sender/recipient addresses, decoded subject, attachment filename, or
@@ -118,7 +124,8 @@ mailbridge inbox
 mailbridge search invoice
 mailbridge --mailbox auroraixion@hymecymeyseh.fun search "meeting tomorrow"
 mailbridge search invoice --folder sent
-mailbridge search invoice --folder all
+sudo mailbridge all
+sudo mailbridge search invoice --folder all
 mailbridge read MESSAGE_ID
 ```
 

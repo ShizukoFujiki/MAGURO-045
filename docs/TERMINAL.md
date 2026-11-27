@@ -179,8 +179,11 @@ quit
 
 Numbers refer to the **last listing in this interactive session**, including sent
 or all listings. Full IDs also work. Downloads refuse to overwrite existing files.
-`all` shows every message, including older messages without addresses. Subjects and
-message bodies are displayed as text; terminal control characters are neutralized.
+`all` shows every message, including older messages without addresses, and requires
+administrator privileges (`sudo` on Ubuntu; an elevated terminal on Windows).
+Subjects and message bodies are displayed as text; terminal control characters
+are neutralized. In the interactive shell, exit first, then run `sudo mailbridge all`
+on Ubuntu or start PowerShell as Administrator before running `mailbridge all`.
 One attachment per message is supported. A send creates the message and then uploads
 its attachment; if the upload fails, the error includes the ID and an `attach`
 command to retry. Do not resend the entire message blindly. The filename displayed

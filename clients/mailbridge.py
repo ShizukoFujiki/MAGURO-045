@@ -50,6 +50,18 @@ def terminal_link(url):
     return safe(url)
 
 
+def is_administrator():
+    if hasattr(os, 'geteuid'):
+        return os.geteuid() == 0
+    if os.name == 'nt':
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
+            return False
+    return False
+
+
 def valid_address(value):
     value = value.lower()
     if len(value) > 254 or not re.fullmatch(r'[a-z0-9._+\-]+@[a-z0-9._\-]+', value):
@@ -280,7 +292,8 @@ def parser():
     opener.add_argument('number', type=int)
     search = sub.add_parser('search', help='Search mailbox addresses, subject, filename and body')
     search.add_argument('query', nargs='+')
-    search.add_argument('--folder', choices=['inbox', 'sent', 'all'], default='inbox')
+    search.add_argument('--folder', choices=['inbox', 'sent', 'all'], default='inbox',
+                        help='Search scope; all requires administrator privileges')
     send = sub.add_parser('send')
     send.add_argument('to'); send.add_argument('--subject', required=True)
     send.add_argument('--body', required=True); send.add_argument('--file')
@@ -298,6 +311,11 @@ def parser():
 
 def execute(client, args):
     cmd = args.command
+    if ((cmd == 'all' or (cmd == 'search' and args.folder == 'all'))
+            and not is_administrator()):
+        raise PermissionError(
+            'The all-mail view requires administrator privileges. '
+            'Exit the shell and run the command with sudo.')
     if cmd in ('inbox', 'sent', 'all'):
         client.listing(cmd)
     elif cmd == 'search':
