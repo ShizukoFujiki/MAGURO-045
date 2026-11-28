@@ -82,6 +82,38 @@ class SubmissionMilterTests(unittest.TestCase):
         self.assertEqual(struct.unpack('!III', frames[0][1:]), (6, 0, 0))
         self.assertEqual(frames[1:], [b'c', b'c', b'c', b'r'])
 
+    def test_authentication_does_not_leak_across_message_transactions(self):
+        incoming = b''.join((
+            pack_frame(b'O', struct.pack('!III', 6, 0, 0)),
+            pack_frame(b'D', b'Mauth_authen\0' + PILOT.encode() + b'\0'),
+            pack_frame(b'M', b'<pilot@hymecymeyseh.fun>\0\0'),
+            pack_frame(b'L', b'From\0pilot@hymecymeyseh.fun\0'),
+            pack_frame(b'N'), pack_frame(b'E'),
+            # A second transaction without its own auth macro must fail.
+            pack_frame(b'M', b'<pilot@hymecymeyseh.fun>\0\0'),
+            pack_frame(b'L', b'From\0pilot@hymecymeyseh.fun\0'),
+            pack_frame(b'N'), pack_frame(b'E'), pack_frame(b'Q'),
+        ))
+        stream = MemorySocket(incoming)
+        run_session(stream, OWNERS)
+        frames = unpack_frames(stream.outgoing)
+        self.assertEqual(frames[1:], [b'c'] * 7 + [b'r'])
+
+    def test_abort_clears_transaction_authentication(self):
+        incoming = b''.join((
+            pack_frame(b'O', struct.pack('!III', 6, 0, 0)),
+            pack_frame(b'D', b'Mauth_authen\0' + PILOT.encode() + b'\0'),
+            pack_frame(b'M', b'<pilot@hymecymeyseh.fun>\0\0'),
+            pack_frame(b'A'),
+            pack_frame(b'M', b'<pilot@hymecymeyseh.fun>\0\0'),
+            pack_frame(b'L', b'From\0pilot@hymecymeyseh.fun\0'),
+            pack_frame(b'N'), pack_frame(b'E'), pack_frame(b'Q'),
+        ))
+        stream = MemorySocket(incoming)
+        run_session(stream, OWNERS)
+        frames = unpack_frames(stream.outgoing)
+        self.assertEqual(frames[1:], [b'c'] * 4 + [b'r'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

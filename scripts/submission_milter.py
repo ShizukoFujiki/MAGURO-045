@@ -110,6 +110,7 @@ def run_session(sock, owners):
         if command == b'Q':
             return
         if command == b'A':
+            auth_identity = ''
             from_values = []
             continue
         if command == b'D':
@@ -135,8 +136,12 @@ def run_session(sock, owners):
                 send_frame(sock, TEMPFAIL)
                 continue
         elif command == b'E':
-            send_frame(sock, CONTINUE if authorize(auth_identity, from_values, owners)
-                       else REJECT)
+            accepted = authorize(auth_identity, from_values, owners)
+            send_frame(sock, CONTINUE if accepted else REJECT)
+            # Do not let one message's SASL identity authorize a later
+            # transaction on the same SMTP connection.
+            auth_identity = ''
+            from_values = []
             continue
         elif command not in (b'C', b'H', b'M', b'R', b'T', b'N', b'B'):
             send_frame(sock, TEMPFAIL)
