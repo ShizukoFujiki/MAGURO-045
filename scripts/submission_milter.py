@@ -93,6 +93,7 @@ def nul_fields(payload):
 
 def run_session(sock, owners):
     auth_identity = ''
+    pending_auth_identities = []
     from_values = []
     greeted = False
     while True:
@@ -111,6 +112,7 @@ def run_session(sock, owners):
             return
         if command == b'A':
             auth_identity = ''
+            pending_auth_identities = []
             from_values = []
             continue
         if command == b'D':
@@ -123,9 +125,15 @@ def run_session(sock, owners):
             if stage == b'M':
                 for name, value in zip(fields[::2], fields[1::2]):
                     if name.decode('ascii', 'ignore').strip('{}') == 'auth_authen':
-                        auth_identity = value.decode('utf-8', 'replace')
+                        pending_auth_identities.append(value.decode('utf-8', 'replace'))
             continue
         if command == b'M':
+            # Macro definitions arrive immediately before their SMTP event.
+            # Bind auth_authen to this MAIL transaction only; a later MAIL
+            # command without a fresh macro must not inherit the old identity.
+            auth_identity = (pending_auth_identities[0]
+                             if len(pending_auth_identities) == 1 else '')
+            pending_auth_identities = []
             from_values = []
         elif command == b'L':
             try:
@@ -141,6 +149,7 @@ def run_session(sock, owners):
             # Do not let one message's SASL identity authorize a later
             # transaction on the same SMTP connection.
             auth_identity = ''
+            pending_auth_identities = []
             from_values = []
             continue
         elif command not in (b'C', b'H', b'M', b'R', b'T', b'N', b'B'):

@@ -1,0 +1,48 @@
+# Example main.cf for an administrator-created, disposable capture instance.
+# This file is a template, not an installer. Never use with the live queue.
+myhostname = postoffice.hymecymeyseh.fun
+mydestination =
+relay_domains =
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+mynetworks =
+
+queue_directory = /var/spool/mailbridge-submission-pilot
+data_directory = /var/lib/mailbridge-submission-pilot
+smtpd_tls_cert_file = /etc/mailbridge-submission-pilot/cert.pem
+smtpd_tls_key_file = /etc/mailbridge-submission-pilot/key.pem
+smtpd_tls_security_level = encrypt
+smtpd_tls_auth_only = yes
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = /run/mailbridge-submission-pilot/submission-auth
+smtpd_sasl_security_options = noanonymous
+smtpd_sasl_tls_security_options = noanonymous
+smtpd_sender_login_maps = texthash:/etc/mailbridge-submission-pilot/sender_owners
+
+smtpd_sender_restrictions = reject_authenticated_sender_login_mismatch
+smtpd_relay_restrictions = permit_sasl_authenticated, reject
+smtpd_recipient_restrictions = permit_sasl_authenticated, reject
+disable_vrfy_command = yes
+
+# Capture runtime only: inspect visible From before queueing. Fail closed when
+# the test-only filter is unavailable. Never copy these settings to production.
+smtpd_milters = unix:/run/mailbridge-submission-pilot/milter.sock
+milter_protocol = 6
+milter_mail_macros = {auth_authen}
+milter_default_action = tempfail
+smtpd_data_restrictions =
+
+# All queued mail goes to the loopback smtp-sink. Clear alternate routes so a
+# stale transport, relay, or content-filter setting cannot send externally.
+default_transport = smtp:[127.0.0.1]:2526
+relay_transport = smtp:[127.0.0.1]:2526
+transport_maps =
+relayhost =
+smtp_fallback_relay =
+content_filter =
+sender_dependent_default_transport_maps =
+sender_dependent_relayhost_maps =
+local_transport = error:5.1.1 local delivery disabled in capture pilot
+virtual_transport = error:5.1.1 virtual delivery disabled in capture pilot
+fallback_transport =

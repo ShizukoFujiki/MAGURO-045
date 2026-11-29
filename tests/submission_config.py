@@ -50,7 +50,34 @@ def main():
             assert result.returncode == (0 if expected else 1), result.stderr
             assert not result.stderr, result.stderr
             assert result.stdout.strip() == expected, (sender, result.stdout)
-    print('PASS: Postfix parses staged submission config, loopback listener, TLS/auth policy and exact sender maps; no daemon or delivery started.')
+
+        # Parse the optional capture-only runtime profile in another private
+        # Postfix config directory. It cannot inherit routes from main.cf.
+        capture = Path(temp) / 'capture'
+        capture.mkdir()
+        shutil.copyfile(PROJECT / 'deploy/postfix-pilot/capture-main.cf', capture / 'main.cf')
+        shutil.copyfile(PROJECT / 'deploy/postfix-pilot/master.cf', capture / 'master.cf')
+        def capture_conf(*args):
+            result = subprocess.run(['/usr/sbin/postconf', '-c', str(capture), *args],
+                                    check=True, capture_output=True, text=True)
+            assert not result.stderr, result.stderr
+            return result.stdout.strip()
+
+        capture_conf('-n')
+        assert capture_conf('-h', 'smtpd_milters') == 'unix:/run/mailbridge-submission-pilot/milter.sock'
+        assert capture_conf('-h', 'milter_default_action') == 'tempfail'
+        assert capture_conf('-h', 'milter_protocol') == '6'
+        assert capture_conf('-h', 'smtpd_data_restrictions') == ''
+        assert capture_conf('-h', 'default_transport') == 'smtp:[127.0.0.1]:2526'
+        for parameter in ('transport_maps', 'relayhost', 'content_filter',
+                          'smtp_fallback_relay',
+                          'sender_dependent_default_transport_maps',
+                          'sender_dependent_relayhost_maps', 'fallback_transport'):
+            assert capture_conf('-h', parameter) == '', (parameter, capture_conf('-h', parameter))
+        assert capture_conf('-h', 'relay_transport') == 'smtp:[127.0.0.1]:2526'
+        assert capture_conf('-h', 'local_transport').startswith('error:')
+        assert capture_conf('-h', 'virtual_transport').startswith('error:')
+    print('PASS: Postfix parses the staged policy and capture-only profile, enforces fail-closed Milter handling and explicit loopback transports; no daemon or delivery started.')
 
 
 if __name__ == '__main__':

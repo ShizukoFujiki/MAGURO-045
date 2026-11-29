@@ -73,11 +73,12 @@ verified against a running SMTP instance. DATA remains blocked until an
 isolated Postfix capture-sink runtime test is ready. The prototype is not
 intended for production and must be removed or replaced before production.
 
-Update 2026-11-28: the test-only Milter now clears its authenticated identity
-after end-of-message and abort events, so a prior SMTP transaction cannot
-authorize a later message on the same connection. Ten offline Milter tests and
-the Unix-socket capture harness pass. This remains Milter protocol testing;
-Postfix interoperability and client SMTP submission are still unverified.
+Update 2026-11-28: the test-only Milter binds Postfix's `auth_authen` macro to
+the corresponding `MAIL FROM` event and clears identity after end-of-message
+and abort. A later SMTP transaction cannot inherit a previous identity when
+its macro is missing or duplicated. Earlier offline Milter and Unix-socket
+capture checks passed. This remains Milter protocol testing; Postfix
+interoperability and client SMTP submission are still unverified.
 
 1. Follow the planning-only [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
    before preparing an administrator installer. maildev does not have sudo

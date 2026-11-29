@@ -28,7 +28,9 @@ addresses. Do not remove the DATA guard just to make a send test succeed.
 An experimental Python Milter prototype is available at
 `scripts/submission_milter.py`. It compares Postfix's SASL-authenticated
 identity with exactly one syntactically valid visible `From:` address in the
-disposable sender-owner map. The offline policy tests pass. The optional
+disposable sender-owner map. The auth macro must occur exactly once for the
+current `MAIL FROM` event; identity does not carry into a later transaction.
+The offline policy tests pass. The optional
 `make test-submission-milter-runtime` target starts only the prototype and a
 synthetic Milter client; an accepted fixture is written to a temporary
 mode-0600 capture file, while rejected fixtures are not captured. It starts no
@@ -53,24 +55,26 @@ host integration check rather than a dependency of the portable C test suite.
 
 ## Administrator runtime gate
 
-The next integration test must use a separate Postfix config, queue, data and
-listener, with a fresh host baseline and administrator-reviewed package/service
-impact. Do not enable Milter settings in the active Postfix instance. In the
-disposable runtime config only:
+`capture-main.cf` now records the intended disposable capture profile. It keeps
+the 1587 loopback listener from `master.cf`, enables the test Milter with
+`tempfail` on filter failure, and sends normal relay traffic only to
+`127.0.0.1:2526`. It clears transport, relay and content-filter maps and routes
+local/virtual delivery to an error transport. It is a template with placeholder
+system paths; it is not installed or started by the project. The DATA guard in
+`main.cf` remains in place.
 
-- set `smtpd_milters` to the private Unix socket for
-  `scripts/submission_milter.py`;
-- set `milter_protocol = 6`, `milter_mail_macros = {auth_authen}`, and
-  `milter_default_action = tempfail` so an unavailable filter cannot accept a
-  submission;
-- remove the `smtpd_data_restrictions = reject` guard only from that disposable
-  config, so the Milter can inspect message headers;
-- set `default_transport` to an explicitly chosen `smtp:[127.0.0.1]:PORT` for a
-  private `smtp-sink` capture listener, and review every other transport,
-  content-filter and fallback setting to ensure there is no Internet route;
-- keep the inbound listener bound to loopback and use disposable TLS and SASL
-  credentials. Provision the Milter socket with access limited to its service
-  and the isolated Postfix instance.
+The next integration test must use that separate Postfix config, queue, data
+and listener, with a fresh host baseline and administrator-reviewed
+package/service impact. Do not enable Milter settings in the active Postfix
+instance. Before runtime execution, an administrator must provision the
+placeholder paths, TLS files, sender map, SASL socket and Milter socket with
+restricted ownership, then review the expanded configuration for any added
+route. The capture runtime profile:
+
+- binds its only SMTP listener to loopback on port 1587;
+- requires STARTTLS before AUTH and uses Dovecot SASL;
+- accepts DATA only through the Milter visible-From ownership check;
+- routes relay messages to the loopback `smtp-sink` listener on port 2526.
 
 Run the Postfix `smtp-sink` with a private temporary capture directory and a
 restrictive umask. Its capture files include SMTP transaction metadata, so use
@@ -81,6 +85,11 @@ causes a temporary failure; and the Postfix queue drains only to the capture
 listener. Verify the primary Postfix service, queue, config hash and listeners
 match the pre-test baseline afterward. No live submission or public listener is
 part of this gate.
+
+`python3 tests/submission_config.py` parses both the policy-only and capture
+profiles with the installed Postfix tools. This is a static configuration
+check only; it does not start either listener, connect to Dovecot, exercise the
+Milter through Postfix, or send a message.
 
 This gate is not executable by the `maildev` account on the current host:
 `sudo -n -l` reports that it cannot run sudo. DevOps or another administrator
