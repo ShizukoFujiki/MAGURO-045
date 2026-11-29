@@ -25,6 +25,13 @@ Postfix. `maildev` cannot run sudo on this host, so no isolated Postfix runtime
 was started; an administrator must review the baseline and run the capture-sink
 integration gate in [the pilot runbook](../deploy/postfix-pilot/README.md).
 
+Update November 29: commits `03fa042` and `22f4e43` add a separate capture-only
+Postfix profile, fail-closed Milter settings, explicit loopback transport, and
+the internal queue services needed to drain into `smtp-sink`. The static
+configuration checker now covers that profile. No runtime service was started,
+and Postfix/Milter interoperability remains unverified pending the administrator
+gate.
+
 ## Preferred rollout: side-by-side on the intended server
 
 Run a new Mailbridge server instance on the same physical host, beside the
