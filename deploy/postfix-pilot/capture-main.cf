@@ -1,6 +1,7 @@
 # Example main.cf for an administrator-created, disposable capture instance.
 # This file is a template, not an installer. Never use with the live queue.
 myhostname = postoffice.hymecymeyseh.fun
+syslog_name = mailbridge-submission-pilot
 mydestination =
 relay_domains =
 inet_interfaces = loopback-only

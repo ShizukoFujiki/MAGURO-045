@@ -25,6 +25,11 @@ def main():
         services = postconf('-M').splitlines()
         listeners = [line.split()[0] for line in services if line.split()[1] == 'inet']
         assert listeners == ['127.0.0.1:1587'], listeners
+        service_names = {line.split()[0] for line in services}
+        required_queue_services = {
+            'pickup', 'cleanup', 'qmgr', 'smtp', 'relay', 'showq', 'error',
+        }
+        assert required_queue_services <= service_names, service_names
         assert postconf('-h', 'inet_interfaces') == 'loopback-only'
         assert postconf('-h', 'smtpd_tls_security_level') == 'encrypt'
         assert postconf('-h', 'smtpd_tls_auth_only') == 'yes'
@@ -64,6 +69,11 @@ def main():
             return result.stdout.strip()
 
         capture_conf('-n')
+        capture_services = capture_conf('-M').splitlines()
+        capture_listeners = [line.split()[0] for line in capture_services
+                             if line.split()[1] == 'inet']
+        assert capture_listeners == ['127.0.0.1:1587'], capture_listeners
+        assert required_queue_services <= {line.split()[0] for line in capture_services}
         assert capture_conf('-h', 'smtpd_milters') == 'unix:/run/mailbridge-submission-pilot/milter.sock'
         assert capture_conf('-h', 'milter_default_action') == 'tempfail'
         assert capture_conf('-h', 'milter_protocol') == '6'

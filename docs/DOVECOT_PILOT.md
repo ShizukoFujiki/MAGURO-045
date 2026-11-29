@@ -80,6 +80,13 @@ its macro is missing or duplicated. Earlier offline Milter and Unix-socket
 capture checks passed. This remains Milter protocol testing; Postfix
 interoperability and client SMTP submission are still unverified.
 
+Update 2026-11-29: the separate capture profile now includes Postfix's private
+queue-processing services while exposing only its loopback SMTP listener. It
+routes to a loopback `smtp-sink` capture endpoint and has a documented command
+for storing synthetic messages with restrictive permissions. Neither the
+profile nor the sink has been started; an administrator must still provision
+the isolated paths and exercise the integrated SMTP/Milter flow.
+
 1. Follow the planning-only [installation and rollback plan](MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
    before preparing an administrator installer. maildev does not have sudo
    access. Package/service impact and the existing Postfix baseline must be

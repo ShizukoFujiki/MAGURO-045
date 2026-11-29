@@ -7,11 +7,13 @@ Any future service installation must follow the planning-only
 [installation and rollback plan](../../docs/MAIL_CLIENT_INSTALL_ROLLBACK_PLAN.md)
 and receive separate administrator and owner approval.
 
-The only configured TCP listener is `127.0.0.1:1587`. STARTTLS is required;
-Dovecot supplies SASL authentication. Both relay and recipient restrictions
-require authentication even for localhost. The sender map lists exact test
-addresses and their authenticated owners. Unknown envelope senders and another
-account's envelope sender must be rejected by the configured policy.
+The only configured TCP listener is `127.0.0.1:1587`. The private Postfix
+queue-processing services are present so accepted capture messages can drain;
+they do not add a network listener. STARTTLS is required; Dovecot supplies SASL
+authentication. Both relay and recipient restrictions require authentication
+even for localhost. The sender map lists exact test addresses and their
+authenticated owners. Unknown envelope senders and another account's envelope
+sender must be rejected by the configured policy.
 
 The instance paths are placeholders for an administrator-created isolated
 queue, state directory, certificate, key and Dovecot authentication socket.
@@ -19,11 +21,13 @@ The current Dovecot pilot's socket is temporary and accessible only to maildev;
 a real Postfix instance needs a deliberately provisioned shared socket and
 appropriate ownership. No live account password is included here.
 
-Message DATA is deliberately rejected. Postfix sender ownership restrictions
-validate `MAIL FROM`, not the visible MIME `From:` header. Before allowing
-messages, implement and test a submission filter that enforces visible sender
-ownership, including aliases, missing/duplicate From headers and malformed
-addresses. Do not remove the DATA guard just to make a send test succeed.
+Message DATA is deliberately rejected in the policy-only profile. Postfix
+sender ownership restrictions validate `MAIL FROM`, not the visible MIME
+`From:` header. The test-only Milter prototype enforces visible sender
+ownership, including missing/duplicate From headers and malformed addresses,
+but the DATA guard must remain until its Postfix runtime behavior is proven in
+the separate capture profile. Do not remove the guard from the policy-only
+profile just to make a send test succeed.
 
 An experimental Python Milter prototype is available at
 `scripts/submission_milter.py`. It compares Postfix's SASL-authenticated
@@ -76,9 +80,19 @@ route. The capture runtime profile:
 - accepts DATA only through the Milter visible-From ownership check;
 - routes relay messages to the loopback `smtp-sink` listener on port 2526.
 
-Run the Postfix `smtp-sink` with a private temporary capture directory and a
-restrictive umask. Its capture files include SMTP transaction metadata, so use
-synthetic addresses and message content only. Acceptance requires: matching
+Run Postfix `smtp-sink` as an unprivileged test account with a private
+temporary capture directory and restrictive umask. Its capture files include
+SMTP transaction metadata, so use synthetic addresses and message content
+only. Start the sink with a protected capture directory; for example:
+
+```sh
+CAPTURE_DIR="$(mktemp -d /var/tmp/mailbridge-capture.XXXXXX)"
+chmod 700 "$CAPTURE_DIR"
+umask 077
+/usr/sbin/smtp-sink -d "$CAPTURE_DIR/%Y%m%d%H%M%S." 127.0.0.1:2526 10
+```
+
+Stop it with Ctrl-C after the test. Acceptance requires: matching
 authenticated sender is captured; cross-account, unmapped, missing, duplicate
 and malformed visible `From:` are rejected before queueing; stopping the Milter
 causes a temporary failure; and the Postfix queue drains only to the capture
