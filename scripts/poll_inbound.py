@@ -145,7 +145,13 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             if len(relevant) != 1:
                 return False
             clause = relevant[0]
-            values = re.findall(rf'(?:^|\s){re.escape(prop)}\s*=\s*([^\s]+)', clause)
+            # Authentication-Results permits quoted property values. Cloudflare
+            # may quote the SPF envelope address, e.g. smtp.mailfrom="…".
+            values = re.findall(
+                rf'(?:^|\s){re.escape(prop)}\s*=\s*("(?:[^"\\]|\\.)*"|[^\s;]+)',
+                clause)
+            values = [value[1:-1] if value.startswith('"') and value.endswith('"')
+                      else value for value in values]
             return bool(re.match(rf'{method}\s*=\s*pass(?:\s|$)', clause)) and values == [expected]
         dkim = [c for c in clauses if re.match(r'dkim\s*=', c)]
         dkim_ok = False
