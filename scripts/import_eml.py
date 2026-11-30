@@ -8,7 +8,7 @@ import argparse
 import hashlib
 from html.parser import HTMLParser
 from email import policy
-from email.header import decode_header, make_header
+from email.header import decode_header
 from email.parser import BytesParser
 import json
 import os
@@ -38,7 +38,21 @@ ALLOWED_RECIPIENTS = {
 
 
 def decode(value):
-    return str(make_header(decode_header(value or '')))
+    """Decode RFC 2047 headers without rejecting malformed encoded words.
+
+    Keep the raw source message as an attachment in the fallback path below, so
+    replacement characters in this display copy never discard source bytes.
+    """
+    pieces = []
+    for chunk, charset in decode_header(value or ''):
+        if isinstance(chunk, bytes):
+            try:
+                pieces.append(chunk.decode(charset or 'ascii', errors='replace'))
+            except LookupError:
+                pieces.append(chunk.decode('utf-8', errors='replace'))
+        else:
+            pieces.append(chunk)
+    return ''.join(pieces)
 
 
 class HTMLText(HTMLParser):
@@ -97,13 +111,18 @@ def parse_eml(raw, recipient):
               if message['From'] and message['From'].addresses else '')
     if not ADDRESS.fullmatch(sender):
         raise ValueError('Message needs one valid From address')
-    subject = decode(str(message['Subject']) if message['Subject'] else '')
+    # HeaderRegistry can raise while converting malformed RFC 2047 encoded
+    # words to str. raw_items() retains the original encoded representation.
+    subject_raw = next((value for name, value in message.raw_items()
+                        if name.lower() == 'subject'), '')
+    subject = decode(subject_raw)
     if len(subject.encode('utf-8')) > 330:
         subject = subject.encode('utf-8')[:330].decode('utf-8', errors='ignore')
 
     plain = []
     html = []
     attachments = []
+    unsupported_inline_part = False
     for part in message.walk():
         if part.is_multipart():
             continue
@@ -115,19 +134,38 @@ def parse_eml(raw, recipient):
         elif content_type in ('text/plain', 'text/html') and part.get_content_disposition() != 'attachment':
             try:
                 value = part.get_content()
-            except (LookupError, UnicodeError):
-                value = (part.get_payload(decode=True) or b'').decode('utf-8', errors='replace')
+            except (LookupError, UnicodeError, ValueError):
+                payload = part.get_payload(decode=True) or b''
+                charset = part.get_content_charset() or 'utf-8'
+                try:
+                    value = payload.decode(charset, errors='replace')
+                except LookupError:
+                    value = payload.decode('utf-8', errors='replace')
+            if isinstance(value, bytes):
+                charset = part.get_content_charset() or 'utf-8'
+                try:
+                    value = value.decode(charset, errors='replace')
+                except LookupError:
+                    value = value.decode('utf-8', errors='replace')
             (plain if content_type == 'text/plain' else html).append(str(value))
-    if len(attachments) > 1:
-        raise ValueError('Mailbridge currently supports one attachment; message left unimported')
+        elif part.get_content_disposition() != 'attachment':
+            # The single-file Mailbridge API cannot represent arbitrary inline
+            # MIME parts. Preserve the full source rather than silently omit it.
+            unsupported_inline_part = True
     body = '\n'.join(plain).encode('utf-8')
     if not body.strip() and html:
         reader = HTMLText()
         reader.feed('\n'.join(html))
         reader.close()
         body = reader.text().encode('utf-8')
-    if not body.strip():
-        raise ValueError('Message has no readable text body; left unimported')
+    body_missing = not body.strip()
+    if body_missing:
+        body = (b'This message has no readable text body. The complete original '
+                b'email is attached as original-message.eml.')
+    if len(attachments) > 1 or unsupported_inline_part or body_missing:
+        # Mailbridge currently stores one file. Attach the lossless RFC 5322
+        # source as an inert .eml so all MIME parts remain available to the user.
+        attachments = [('original-message.eml', raw)]
     if len(body) > LIMIT:
         raise ValueError('Decoded message body exceeds Mailbridge 16 MiB limit')
     filename, attachment = attachments[0] if attachments else ('', None)
@@ -140,6 +178,7 @@ def parse_eml(raw, recipient):
         'to': recipient,
         'subject': subject,
         'body': body,
+        'body_readable': not body_missing,
         'filename': filename,
         'attachment': attachment,
     }

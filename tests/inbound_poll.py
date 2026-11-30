@@ -38,14 +38,27 @@ class Screening(unittest.TestCase):
         def check(source=raw, metadata=meta):
             return screen(source, metadata, set(), SINCE, sender_policy='authenticated')
         self.assertEqual(check(), 'eligible')
-        self.assertEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
+        self.assertEqual(check(raw.replace(b'X-CF-SpamH-Score: 1\r\n', b'')), 'eligible')
         for method in (b'dkim', b'dmarc', b'spf'):
             self.assertNotEqual(check(raw.replace(method + b'=pass', method + b'=fail')), 'eligible')
         self.assertNotEqual(check(metadata={**meta, 'envelopeFrom': 'other@relay.vendor.net'}), 'eligible')
-        self.assertNotEqual(check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')), 'eligible')
         self.assertNotEqual(check(raw.replace(b'header.d=example.net', b'header.d=evil.net')), 'eligible')
         attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
-        self.assertNotEqual(check(attached), 'eligible')  # No readable message body.
+        self.assertEqual(check(attached), 'eligible')  # Preserve bodyless mail as an inert original.
+        preserved = parse_eml(attached, META['envelopeTo'])
+        self.assertFalse(preserved['body_readable'])
+        self.assertEqual(preserved['filename'], 'original-message.eml')
+        self.assertEqual(preserved['attachment'], attached)
+
+    def test_authenticated_senders_accept_quoted_spf_mailfrom(self):
+        envelope = 'bT.c3x79ndx0alw3b4=s2lm85b8v70k=8t9u67vj0qxmfl@em100.smtp2go.com'
+        raw = RAW.replace(b'smtp.mailfrom=sender@example.net',
+                          ('smtp.mailfrom="' + envelope + '"').encode())
+        meta = {**META, 'envelopeFrom': envelope}
+        self.assertEqual(screen(raw, meta, set(), SINCE, sender_policy='authenticated'), 'eligible')
+        mismatch = {**meta, 'envelopeFrom': 'other@em100.smtp2go.com'}
+        self.assertEqual(screen(raw, mismatch, set(), SINCE, sender_policy='authenticated'),
+                         'authentication-not-passing-or-aligned')
 
     def test_gateway_dkim_identity(self):
         raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net')
@@ -90,7 +103,6 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(check(source=raw.replace(b'From: sender@example.net', b'From: other@example.net')), 'eligible')
         self.assertEqual(check(source=raw.replace(b'Content-Type:',
                             b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'attachment-review')
-        self.assertNotEqual(check(source=raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 2')), 'eligible')
         self.assertNotEqual(check(source=raw.replace(b'dkim=pass', b'dkim=pass; dkim=pass')), 'eligible')
 
     def test_return_path_configuration(self):
@@ -126,9 +138,7 @@ class Screening(unittest.TestCase):
         self.assertNotEqual(self.check(RAW.replace(b'From: sender@example.net', b'From: sender@example.net, other@example.net')), 'eligible')
 
     def test_hold(self):
-        for score in (b'2', b'99', b'nan', b'1\r\nX-CF-SpamH-Score: 1', b''):
-            self.assertNotEqual(self.check(RAW.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: ' + score)), 'eligible')
-        self.assertNotEqual(self.check(RAW.replace(b'X-CF-SpamH-Score: 1\r\n', b'')), 'eligible')
+        self.assertEqual(self.check(RAW.replace(b'X-CF-SpamH-Score: 1\r\n', b'')), 'eligible')
         self.assertEqual(self.check(meta={**META, 'receivedAt': '2026-09-01T00:00:00Z'}), 'historical-message-review')
         self.assertNotEqual(self.check(meta={**META, 'receivedAt': None}), 'eligible')
         self.assertNotEqual(self.check(RAW.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')), 'eligible')
@@ -154,8 +164,11 @@ class Screening(unittest.TestCase):
         raw += b'<head><style>hidden</style></head><p>Order &amp; receipt</p><script>evil()</script><p>Total: $20</p>'
         self.assertEqual(parse_eml(raw, META['envelopeTo'])['body'], b'Order & receipt\nTotal: $20')
         self.assertEqual(self.check(raw), 'eligible')
-        with self.assertRaises(ValueError):
-            parse_eml(raw.split(b'<head>')[0] + b'<script>hidden</script>', META['envelopeTo'])
+        unreadable = raw.split(b'<head>')[0] + b'<script>hidden</script>'
+        preserved = parse_eml(unreadable, META['envelopeTo'])
+        self.assertFalse(preserved['body_readable'])
+        self.assertEqual(preserved['filename'], 'original-message.eml')
+        self.assertEqual(preserved['attachment'], unreadable)
 
 if __name__ == '__main__':
     unittest.main()

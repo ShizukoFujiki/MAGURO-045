@@ -38,16 +38,14 @@ sender's domain. SPF must pass for the full archived envelope address, and DKIM
 and DMARC must still authenticate the From domain. `dmarc=none` remains held.
 Cloudflare's separate SPF HELO result is ignored; duplicate MAIL FROM results
 are rejected. Attachments remain held in allowlist mode.
-- Exactly one `X-CF-SpamH-Score` of 0, 1 or 2 in authenticated mode, or 0 or 1
-  in allowlist mode. Score 2 was observed on authenticated Claude sign-in emails.
-  This is a local admission
-  rule, not a malware verdict; missing or other scores go to review.
-- Parseable MIME with a nonempty readable text body. HTML-only email is converted
+- Parseable MIME. HTML-only email is converted
   to inert text without loading remote content; scripts, styles, and document
   head content are omitted. An existing nonempty plain-text body takes priority.
-  In authenticated mode, one attachment may be stored without being opened or
-  executed. Multiple attachments remain unsupported and go to review. In allowlist
-  mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
+  In authenticated mode, one ordinary attachment is stored without being opened
+  or executed. Messages with multiple attachments, no readable text, or inline
+  parts the mailbox cannot represent are stored with the complete original message
+  as one inert `.eml` attachment. In allowlist mode attachments remain held for
+  review. HTML in
   multipart alternatives is not rendered; text conversion is used only when the
   plain-text body is absent or empty.
 

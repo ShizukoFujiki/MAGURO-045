@@ -166,11 +166,9 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         assert retried == imported
         assert json.loads(request('GET', '/v1/messages')[1]) == before_retry
         two_files = eml.replace(b'--mb-test--', b'--mb-test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="second.bin"\r\n\r\nsecond\r\n--mb-test--')
-        try:
-            parse_eml(two_files, bot.address)
-            raise AssertionError('multiple attachments must not be silently dropped')
-        except ValueError as exc:
-            assert 'one attachment' in str(exc)
+        preserved = parse_eml(two_files, bot.address)
+        assert preserved['filename'] == 'original-message.eml'
+        assert preserved['attachment'] == two_files
         # Cloudflare KV poller copies to a private review spool and retains KV values.
         class FakeKV:
             def __init__(self):
