@@ -109,6 +109,14 @@ there and can be retried safely. The route rejects drafts and sent items. The
 synthetic staging check passed the move, repeat request, Junk/Inbox visibility,
 and draft rejection cases.
 
+The adapter and terminal client also support recoverable deletion through the
+Trash folder. `trash` lists Trash; `trash MESSAGE_ID` moves the selected message
+there with IMAP MOVE. This avoids relying on the pilot Dovecot build's
+unsupported `\Deleted` flag. If a request times out, inspect Trash before
+retrying: messages without a Mailbridge pilot ID use a folder-based identifier
+that changes when moved. The normal `\Seen`, folder, and Junk capabilities
+remain separate.
+
 The adapter now exposes selectable IMAP folder names at `GET /v1/folders` and
 advertises the `imap-folders` health feature. The terminal client adds `folders`
 to list available names and `folder "NAME"` to list messages in one, including

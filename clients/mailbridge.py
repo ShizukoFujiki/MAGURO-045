@@ -162,7 +162,9 @@ class Client:
                     continue
             if folder == 'junk' and meta.get('folder') != 'Junk':
                 continue
-            if folder not in ('all', 'inbox', 'sent', 'drafts', 'junk') and meta.get('folder') != folder:
+            if folder == 'trash' and meta.get('folder') != 'Trash':
+                continue
+            if folder not in ('all', 'inbox', 'sent', 'drafts', 'junk', 'trash') and meta.get('folder') != folder:
                 continue
             if query is not None:
                 body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
@@ -367,6 +369,14 @@ class Client:
         self.request('POST', f'messages/{mid}/junk', b'')
         print('Moved the inbox message to Junk.')
 
+    def trash(self, ref):
+        mid = self.resolve(ref)
+        health = json.loads(self.request('GET', 'health'))
+        if 'imap-trash' not in health.get('features', []):
+            raise RuntimeError('The running server does not support moving mail to Trash.')
+        self.request('POST', f'messages/{mid}/trash', b'')
+        print('Moved the message to Trash. It remains available in that folder.')
+
 
 def parser():
     p = argparse.ArgumentParser(description='Private terminal mail; no Internet SMTP delivery')
@@ -385,6 +395,8 @@ def parser():
     folder.add_argument('name')
     junk = sub.add_parser('junk', help='List Junk, or move an inbox message there')
     junk.add_argument('message', nargs='?')
+    trash = sub.add_parser('trash', help='List Trash, or move a message there')
+    trash.add_argument('message', nargs='?')
     opener = sub.add_parser('open', help='Open a numbered link from the last read message in this session')
     opener.add_argument('number', type=int)
     search = sub.add_parser('search', help='Search mailbox addresses, subject, filename and body')
@@ -420,6 +432,11 @@ def execute(client, args):
             client.junk(args.message)
         else:
             client.listing('junk')
+    elif cmd == 'trash':
+        if args.message:
+            client.trash(args.message)
+        else:
+            client.listing('trash')
     elif cmd == 'search':
         client.listing(args.folder, ' '.join(args.query))
     elif cmd == 'health':
@@ -441,13 +458,13 @@ def execute(client, args):
     elif cmd == 'attach':
         client.attach(args.message, args.file)
     else:
-        raise ValueError('Use inbox, sent, all, folders, folder, read, send, reply, download, attach, or health')
+        raise ValueError('Use inbox, sent, all, folders, folder, junk, trash, read, send, reply, download, attach, or health')
 
 
 def shell(client):
     print('Mailbridge private mail — ' + client.address)
     client.listing('inbox')
-    print('Commands: inbox, search WORDS, sent, drafts, junk [NUMBER], folders, folder NAME, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
+    print('Commands: inbox, search WORDS, sent, drafts, junk [NUMBER], trash [NUMBER], folders, folder NAME, all, read NUMBER, open LINK_NUMBER, compose, reply NUMBER, download NUMBER "PATH", help, quit')
     while True:
         try:
             line = input('mailbridge> ').strip()

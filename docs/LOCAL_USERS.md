@@ -148,8 +148,11 @@ attachment per message. For imported messages with multiple attachments, use
 index shown by `read`. Search does not open downloaded files or execute their
 contents.
 If an attachment upload fails, use the reported message ID with `attach` to retry
-instead of creating a duplicate message. Deletion, folders, read/unread flags,
-and composing messages with multiple attachments are not implemented.
+instead of creating a duplicate message. On the Dovecot-backed adapter,
+`trash MESSAGE_ID` moves a message to the recoverable Trash folder, `folders`
+and `folder NAME` browse IMAP folders, and reading updates the seen flag. These
+features are not available through the legacy C file-store API. Composing
+messages with multiple attachments is not implemented.
 
 Noninteractive equivalents:
 

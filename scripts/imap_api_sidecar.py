@@ -350,6 +350,16 @@ def move_to_junk(client, mid):
     move_message(client, select_arg, uid, 'Junk')
 
 
+def move_to_trash(client, mid):
+    location = mailbox_index(client).get(mid)
+    if not location:
+        raise KeyError('Message not found')
+    folder, select_arg, _, uid = location
+    if folder == 'Trash':
+        return
+    move_message(client, select_arg, uid, 'Trash')
+
+
 def ensure_folder(client, folder):
     status, _ = client.select(folder)
     if status == 'OK':
@@ -648,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not any(name.casefold() == 'inbox' for name in folder_names):
                     raise RuntimeError('Dovecot mailbox listing did not include INBOX')
                 features = ['addressed-mail', 'imap-readonly', 'imap-seen', 'imap-junk',
-                            'imap-message-index',
+                            'imap-trash', 'imap-message-index',
                             'imap-folders', 'drafts', 'raw-inbound-import']
                 if OUTBOUND_ENABLED:
                     features.append('postfix-outbound')
@@ -818,6 +828,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(409, str(exc))
             except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
                 self.error(503, 'Dovecot could not move message to Junk: ' + str(exc))
+            finally:
+                if client is not None:
+                    try:
+                        client.logout()
+                    except (imaplib.IMAP4.error, OSError):
+                        pass
+            return
+        trash = re.fullmatch(r'/v1/messages/([a-f0-9]{32})/trash', path)
+        if trash:
+            client = None
+            try:
+                client = connect_mailbox()
+                move_to_trash(client, trash.group(1))
+                self.respond(200, 'application/json', b'{"status":"trashed"}')
+            except KeyError:
+                self.error(404, 'Message not found')
+            except (imaplib.IMAP4.error, OSError, RuntimeError, ValueError) as exc:
+                self.error(503, 'Dovecot could not move message to Trash: ' + str(exc))
             finally:
                 if client is not None:
                     try:
