@@ -47,6 +47,16 @@ class Screening(unittest.TestCase):
         attached = raw.replace(b'Content-Type:', b'Content-Disposition: attachment; filename=x.txt\r\nContent-Type:')
         self.assertNotEqual(check(attached), 'eligible')  # No readable message body.
 
+    def test_authenticated_senders_accept_quoted_spf_mailfrom(self):
+        envelope = 'bT.c3x79ndx0alw3b4=s2lm85b8v70k=8t9u67vj0qxmfl@em100.smtp2go.com'
+        raw = RAW.replace(b'smtp.mailfrom=sender@example.net',
+                          ('smtp.mailfrom="' + envelope + '"').encode())
+        meta = {**META, 'envelopeFrom': envelope}
+        self.assertEqual(screen(raw, meta, set(), SINCE, sender_policy='authenticated'), 'eligible')
+        mismatch = {**meta, 'envelopeFrom': 'other@em100.smtp2go.com'}
+        self.assertEqual(screen(raw, mismatch, set(), SINCE, sender_policy='authenticated'),
+                         'authentication-not-passing-or-aligned')
+
     def test_gateway_dkim_identity(self):
         raw = RAW.replace(b'header.d=example.net', b'header.i=@example.net')
         self.assertEqual(self.check(raw), 'eligible')
