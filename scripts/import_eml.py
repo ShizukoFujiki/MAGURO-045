@@ -209,6 +209,8 @@ def import_message(path, recipient, url, token, dry_run=False):
         attach = urllib.request.Request(url + f'/v1/messages/{mid}/attachment',
                                         data=parsed['attachment'],
                                         headers={'Authorization': 'Bearer ' + token,
+                                                 'X-Mailbridge-From': parsed['from'],
+                                                 'X-Mailbridge-To': parsed['to'],
                                                  'Content-Type': 'application/octet-stream'},
                                         method='PUT')
         try:

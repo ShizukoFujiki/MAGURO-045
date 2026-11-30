@@ -24,6 +24,7 @@
 static int store = -1;
 static const char *token;
 static const char *mailbox_socket;
+static const char *legacy_gate_socket;
 static volatile sig_atomic_t stopping;
 static void stop(int sig) { (void)sig; stopping = 1; }
 static bool write_all(int fd, const void *data, size_t n) {
@@ -130,6 +131,43 @@ static bool address(const char *s) {
         if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
               *p == '@' || *p == '.' || *p == '_' || *p == '-' || *p == '+')) return false;
     return true;
+}
+/* Connect to the private adapter and retain its ownership lock for this HTTP
+ * write. Return -2 for an ownership refusal and -1 for a gate failure. */
+static int legacy_gate_acquire(const char *from, const char *to) {
+    if (!legacy_gate_socket) return -1;
+    if (!address(from) || !address(to)) return -2;
+    struct stat st;
+    if (lstat(legacy_gate_socket, &st) || !S_ISSOCK(st.st_mode) ||
+        st.st_uid != getuid() || (st.st_mode & 0077)) return -1;
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    struct timeval timeout = {10, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+    struct sockaddr_un addr = {0}; addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, legacy_gate_socket, strlen(legacy_gate_socket) + 1);
+    uint32_t from_len = htonl((uint32_t)strlen(from));
+    uint32_t to_len = htonl((uint32_t)strlen(to));
+    char status = 0;
+    bool ok = connect(s, (struct sockaddr *)&addr, sizeof addr) == 0 &&
+        write_all(s, &from_len, sizeof from_len) && write_all(s, from, strlen(from)) &&
+        write_all(s, &to_len, sizeof to_len) && write_all(s, to, strlen(to)) &&
+        read_all(s, &status, 1);
+    if (!ok) { close(s); return -1; }
+    if (status == 'A') return s;
+    close(s);
+    return status == 'D' ? -2 : -1;
+}
+
+static bool legacy_write_request(const char *method, const char *path) {
+    if (!strcmp(method, "POST") && !strcmp(path, "/v1/messages")) return true;
+    const char *prefix = "/v1/messages/";
+    if (strncmp(path, prefix, strlen(prefix))) return false;
+    const char *tail = path + strlen(prefix);
+    if (strlen(tail) < 32) return false;
+    return (!strcmp(method, "PUT") && !strcmp(tail + 32, "/attachment")) ||
+           (!strcmp(method, "POST") && !strcmp(tail + 32, "/deliver"));
 }
 static bool encoded_filename(const char *s) {
     for (size_t i = 0; s[i]; i++) {
@@ -342,7 +380,9 @@ static int find_source_key(const char *key, char id[33]) {
 }
 static void route(int c, const char *method, const char *path, const char *body, size_t n, const struct envelope *env) {
     if (!strcmp(path, "/v1/health") && !strcmp(method, "GET")) {
-        const char *health = "{\"status\":\"ok\",\"features\":[\"addressed-mail\",\"postfix-outbound\"]}";
+        const char *health = legacy_gate_socket ?
+            "{\"status\":\"ok\",\"features\":[\"addressed-mail\",\"postfix-outbound\",\"legacy-write-gate\"]}" :
+            "{\"status\":\"ok\",\"features\":[\"addressed-mail\",\"postfix-outbound\"]}";
         respond(c, 200, "application/json", health, strlen(health)); return;
     }
     if (!strcmp(path, "/v1/messages")) {
@@ -583,28 +623,58 @@ static void handle(int c) {
         if (k <= 0) { free(body); error_response(c, 400, "Incomplete body\n"); return; }
         used += (size_t)k;
     }
-    route(c, method, path, body, length, &env); free(body);
+    int gate = -1;
+    if (legacy_gate_socket && legacy_write_request(method, path)) {
+        if (!env.present[0] || !env.present[1]) {
+            free(body); error_response(c, 400, "Ownership-gated writes require From and To addresses\n"); return;
+        }
+        gate = legacy_gate_acquire(env.from, env.to);
+        if (gate == -2) {
+            free(body); error_response(c, 423, "Mailbox ownership gate refused this legacy write\n"); return;
+        }
+        if (gate < 0) {
+            free(body); error_response(c, 503, "Mailbox ownership gate unavailable\n"); return;
+        }
+    }
+    route(c, method, path, body, length, &env);
+    if (gate >= 0) close(gate);
+    free(body);
 }
 int main(int argc, char **argv) {
     bool pilot = argc == 4 && !strcmp(argv[1], "--mailbox-pilot");
-    if (argc != 3 && !pilot) { fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT or --mailbox-pilot SOCKET PORT\n", argv[0]); return 1; }
+    bool gated = argc == 5 && !strcmp(argv[1], "--legacy-write-gate");
+    if ((argc != 3 && !pilot && !gated) || (pilot && gated)) {
+        fprintf(stderr, "Usage: %s DATA_DIRECTORY PORT, --mailbox-pilot SOCKET PORT, or --legacy-write-gate SOCKET DATA_DIRECTORY PORT\n", argv[0]); return 1;
+    }
     if (pilot) {
         mailbox_socket = argv[2];
         if (mailbox_socket[0] != '/' || strlen(mailbox_socket) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
             fprintf(stderr, "Use a short absolute private adapter socket path\n"); return 1;
+        }
+    } else if (gated) {
+        legacy_gate_socket = argv[2];
+        if (legacy_gate_socket[0] != '/' ||
+            strlen(legacy_gate_socket) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+            fprintf(stderr, "Use a short absolute ownership gate socket path\n"); return 1;
+        }
+        struct stat gate_st;
+        if (lstat(legacy_gate_socket, &gate_st) || !S_ISSOCK(gate_st.st_mode) ||
+            gate_st.st_uid != getuid() || (gate_st.st_mode & 0077)) {
+            fprintf(stderr, "Ownership gate must be a private socket owned by this user\n"); return 1;
         }
     } else {
     token = getenv("MAILBRIDGE_TOKEN");
     if (!token || strlen(token) < 32 || strlen(token) > 256) { fprintf(stderr, "Set MAILBRIDGE_TOKEN to 32-256 non-whitespace ASCII characters\n"); return 1; }
     for (const char *p = token; *p; p++) if (*p < 33 || *p > 126) return 1;
     }
-    const char *port_text = argv[pilot ? 3 : 2];
+    const char *data_path = pilot ? NULL : (gated ? argv[3] : argv[1]);
+    const char *port_text = pilot ? argv[3] : (gated ? argv[4] : argv[2]);
     char *end; long port = strtol(port_text, &end, 10);
     if (!*port_text || *end || port < 1024 || port > 65535) { fprintf(stderr, "Port must be 1024-65535\n"); return 1; }
     umask(0077);
     if (!pilot) {
-    if (mkdir(argv[1], 0700) && errno != EEXIST) { perror("mkdir"); return 1; }
-    store = open(argv[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (mkdir(data_path, 0700) && errno != EEXIST) { perror("mkdir"); return 1; }
+    store = open(data_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     if (store < 0 || fstat(store, &st) || st.st_uid != getuid() || (st.st_mode & 0077)) {
         fprintf(stderr, "Data directory must be owned by this user with mode 0700\n"); return 1;

@@ -108,6 +108,11 @@ public HTTPS and external-client acceptance remain future work. Duplicate
 markers require operator investigation. No live deployment, SMTP cutover,
 Worker change or additional polling is part of this change.
 
+The separate optional [legacy API ownership gate](LEGACY_API_OWNERSHIP_GATE.md)
+allows the old C API to cooperate with the shared ingress ownership checkpoint
+during an isolated handoff rehearsal. It remains disabled by default and has not
+been configured on the live service.
+
 The next-stage [migration plan](MAILBOX_MIGRATION_PLAN.md) separates offline
 inventory, disposable rehearsal, ingress ownership and rollback prerequisites.
 

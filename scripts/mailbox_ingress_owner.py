@@ -130,6 +130,29 @@ def legacy_writer(root, account):
             yield checkpoint
 
 
+@contextmanager
+def legacy_writers(root, addresses):
+    """Gate one C API operation for every configured mailbox it touches.
+
+    At least one address must identify a configured account. Unknown external
+    sender/recipient addresses are ignored, but every configured account in the
+    pair must still be owned by the legacy writer.
+    """
+    if not isinstance(root, str) or not os.path.isabs(root):
+        raise OwnershipRequired('An explicit ownership checkpoint is required')
+    if (not isinstance(addresses, (tuple, list, set, frozenset)) or not addresses
+            or any(not isinstance(address, str) or len(address) > 254
+                   or not ADDRESS.fullmatch(address) for address in addresses)):
+        raise OwnershipRequired('Valid message addresses are required')
+    with locked(root) as fd:
+        checkpoint = read(fd)
+        selected = set(addresses).intersection(checkpoint['accounts'])
+        if not selected or any(checkpoint['accounts'][address]['owner'] != 'legacy'
+                               for address in selected):
+            raise OwnershipRequired('This mailbox is not owned by the legacy writer')
+        yield checkpoint
+
+
 def restore_paused(root, snapshot, expected_generation, restore_data):
     """Restore cooperating state while paused, preserving lock inode/generation.
 
