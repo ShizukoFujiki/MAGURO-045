@@ -55,7 +55,7 @@ def main():
     health = run_client('health')
     assert '"status": "ok"' in health
     assert ('"drafts"' in health and '"imap-seen"' in health and '"imap-junk"' in health
-            and '"imap-folders"' in health)
+            and '"imap-trash"' in health and '"imap-folders"' in health)
 
     marker = secrets.token_hex(12)
     unread = EmailMessage()
@@ -88,6 +88,29 @@ def main():
     assert 'Claude staging unread check ' + marker not in run_client('inbox')
     assert not imap_search('INBOX', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)
     assert len(imap_search('Junk', 'HEADER', 'X-Mailbridge-Staging-Client-ID', marker)) == 1
+
+    trash_marker = secrets.token_hex(12)
+    trash_message = EmailMessage()
+    trash_message['From'] = 'sender@example.net'
+    trash_message['To'] = ADDRESS
+    trash_message['Subject'] = 'Claude staging Trash check ' + trash_marker
+    trash_message['X-Mailbridge-Staging-Client-ID'] = trash_marker
+    trash_message['X-Mailbridge-Pilot-ID'] = secrets.token_hex(16)
+    trash_message.set_content('Synthetic recoverable deletion check')
+    with smtplib.LMTP('127.0.0.1', 2025, timeout=10) as delivery:
+        assert delivery.sendmail('sender@example.net', [ADDRESS],
+                                 trash_message.as_bytes(policy=policy.SMTP)) == {}
+    trash_listing = run_client('inbox')
+    rows = trash_listing.splitlines()
+    index = next(i for i, line in enumerate(rows) if trash_marker in line)
+    trash_id = re.fullmatch(r'\s*([a-f0-9]{32})\s*', rows[index + 1]).group(1)
+    run_client('trash', trash_id)
+    run_client('trash', trash_id)  # Stable pilot ID makes a repeated move idempotent.
+    assert 'Claude staging Trash check ' + trash_marker in run_client('trash')
+    assert 'Claude staging Trash check ' + trash_marker not in run_client('inbox')
+    assert len(imap_search('Trash', 'HEADER', 'X-Mailbridge-Staging-Client-ID',
+                           trash_marker)) == 1
+    assert not imap_search('INBOX', 'HEADER', 'X-Mailbridge-Staging-Client-ID', trash_marker)
 
     folder_name = 'Custom Projects 2026'
     context = ssl.create_default_context(cafile=str(MAILBASE / 'certs/server.pem'))
@@ -139,7 +162,7 @@ def main():
         )
         assert rejected.returncode != 0 and 'Only inbox messages' in rejected.stderr
 
-    print('PASS: inbox listing preserved unread state, reading marked the message seen, '
+    print('PASS: inbox listing preserved unread state, Junk and Trash moves worked, '
           'and compose/download/attachment replacement stayed in Drafts without sending.')
 
 

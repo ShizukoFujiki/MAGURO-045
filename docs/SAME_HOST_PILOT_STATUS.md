@@ -1,6 +1,6 @@
 # Same-host Mailbridge pilot status
 
-Updated: 2026-11-27
+Updated: 2026-11-29
 
 ## Current handoff
 
@@ -379,3 +379,17 @@ systemctl --user disable --now mailbridge-imap-api-sidecar.service
   spool writer, and the link test fixture returns the JSON health response
   expected by the current client. These changes do not alter live inbound or
   outbound mail routing.
+
+## Recoverable Trash action — 2026-11-29
+
+- Added `trash` to the Dovecot-backed terminal client and `/v1/messages/{id}/trash`
+  to the adapter. The operation moves a message into the recoverable Trash
+  folder with IMAP MOVE, avoiding the pilot server's unsupported `\\Deleted`
+  flag. Messages without a stable Mailbridge pilot ID may receive a new
+  folder-derived ID after moving; check Trash if the response is uncertain.
+- Restarted only `mailbridge-imap-api-sidecar-claude.service` and ran
+  `tests/claude_staging_client_acceptance.py`. It passed the Trash feature check,
+  move, folder visibility, Inbox removal, and repeat move using a synthetic
+  message with a stable pilot ID. The acceptance also confirmed existing Junk,
+  read-state, folders, and draft attachment behavior. No Internet message was
+  sent; the synthetic Trash message remains in the disposable staging mailbox.

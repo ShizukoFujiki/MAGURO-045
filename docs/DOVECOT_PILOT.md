@@ -115,7 +115,10 @@ there with IMAP MOVE. This avoids relying on the pilot Dovecot build's
 unsupported `\Deleted` flag. If a request times out, inspect Trash before
 retrying: messages without a Mailbridge pilot ID use a folder-based identifier
 that changes when moved. The normal `\Seen`, folder, and Junk capabilities
-remain separate.
+remain separate. On 2026-11-29, the isolated Claude staging acceptance verified
+the feature advertisement, move from Inbox, Trash listing, disappearance from
+Inbox, and a repeated request for a message with a stable Mailbridge pilot ID.
+The check sent no Internet mail.
 
 The adapter now exposes selectable IMAP folder names at `GET /v1/folders` and
 advertises the `imap-folders` health feature. The terminal client adds `folders`
