@@ -1,9 +1,10 @@
 # Incoming-mail hold and recovery status
 
-This change improves recorded reasons and the local operator report. It does
-not deploy recipient notifications, implement SMTP rejection/bounces, remove
-attachment/body limits, or enable public mailbox access. Screening remains
-unchanged apart from naming existing importer rejections more accurately.
+Inbound screening no longer requires the optional Cloudflare spam-score header,
+and it accepts blank-body messages and one supported attachment for all configured
+recipients. This does not deploy recipient notifications, implement SMTP
+rejection/bounces, remove multi-attachment/size limits, or enable public mailbox
+access.
 
 ## Recorded reasons
 
@@ -16,7 +17,6 @@ remote-original comparison and acknowledgment rules remain in place.
 | Reason | Meaning |
 | --- | --- |
 | multiple-attachments-not-supported | Current decoded mailbox importer supports at most one attachment |
-| no-readable-message-body | Current importer requires readable text or convertible HTML |
 | message-too-large | Original exceeds the current 16 MiB importer limit |
 | decoded-body-too-large | Decoded body exceeds that limit |
 | decoded-attachment-too-large | Decoded attachment exceeds that limit |
@@ -27,10 +27,13 @@ remote-original comparison and acknowledgment rules remain in place.
 | canonical-source-format-review | Proposed canonical source has incompatible SMTP line endings or a reserved local delivery header |
 
 Screenshot-only mail and multiple-attachment mail can be valid Internet email.
-These limits must not be described as proof that a sender sent malformed mail.
-Authentication/spam/historical review reasons still take precedence if they are
-encountered before the parser. Unexpected parsing/metadata errors retain the
-generic fallback; this is not a claim that every malformed input has been given
+One supported attachment and an empty body now import normally; multiple
+attachments remain an importer limitation. These limits must not be described
+as proof that a sender sent malformed mail. Authentication/historical review
+reasons still take precedence if they are encountered before the parser. The
+`no-readable-message-body` label is retained only to interpret old local records;
+the current importer no longer emits it. Unexpected parsing/metadata errors
+retain the generic fallback; this is not a claim that every malformed input has been given
 a distinct public explanation. No private body or attacker-controlled error text
 is added to the saved reason.
 

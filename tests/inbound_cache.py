@@ -77,14 +77,14 @@ class CacheTests(unittest.TestCase):
     def run_poll(self, **kwargs):
         return poll.poll_once(self.kv, self.spool, SENDERS, SINCE, '', '', **kwargs)
 
-    def test_exact_importer_hold_is_persisted_and_cached_without_delivery(self):
+    def test_bodyless_message_is_eligible_without_delivery_in_dry_run(self):
         path, key = self.seed(raw=RAW.split(b'Hello from')[0])
-        counts = self.run_poll(sender_policy='authenticated')
-        self.assertEqual(counts['held'], 1)
+        counts = self.run_poll(sender_policy='authenticated', dry_run=True)
+        self.assertEqual(counts['held'], 0)
+        self.assertEqual(counts['eligible'], 1)
         self.assertEqual(counts['imported'], 0)
         record = json.loads(path.with_suffix('.screen.json').read_text())
-        self.assertEqual(record['reason'], 'no-readable-message-body')
-        self.assertEqual(self.run_poll(sender_policy='authenticated')['cached'], 1)
+        self.assertEqual(record['reason'], 'eligible')
         self.assertEqual(self.kv.receipts, {})
 
     def ownership(self, owner='paused'):

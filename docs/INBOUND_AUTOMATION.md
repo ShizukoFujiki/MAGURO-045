@@ -37,17 +37,19 @@ Configuration validation requires exact lowercase subdomains of each approved
 sender's domain. SPF must pass for the full archived envelope address, and DKIM
 and DMARC must still authenticate the From domain. `dmarc=none` remains held.
 Cloudflare's separate SPF HELO result is ignored; duplicate MAIL FROM results
-are rejected. Attachments remain held in allowlist mode.
-- Exactly one `X-CF-SpamH-Score` of 0, 1 or 2 in authenticated mode, or 0 or 1
-  in allowlist mode. Score 2 was observed on authenticated Claude sign-in emails.
-  This is a local admission
-  rule, not a malware verdict; missing or other scores go to review.
-- Parseable MIME with a nonempty readable text body. HTML-only email is converted
-  to inert text without loading remote content; scripts, styles, and document
+are rejected. One importer-supported attachment is accepted in either sender policy.
+- `X-CF-SpamH-Score` is not a delivery gate. This optional provider header may
+  be absent or vary between external domains and is not a universal spam signal.
+  Sender identity, gateway SPF/DKIM/DMARC, message size, and MIME validation
+  remain enforced for every configured recipient.
+- Parseable MIME. Empty-text and screenshot-only messages are accepted; one
+  supported attachment is stored as inert bytes and never opened or executed.
+  HTML-only email is converted to inert text without loading remote content;
+  scripts, styles, and document
   head content are omitted. An existing nonempty plain-text body takes priority.
-  In authenticated mode, one attachment may be stored without being opened or
-  executed. Multiple attachments remain unsupported and go to review. In allowlist
-  mode all attachments go to review. Unsupported inline MIME parts also go to review. HTML in
+  One attachment may be stored without being opened or executed in either sender
+  policy. Multiple attachments remain unsupported and go to review. Unsupported
+  inline MIME parts also go to review. HTML in
   multipart alternatives is not rendered; text conversion is used only when the
   plain-text body is absent or empty.
 
