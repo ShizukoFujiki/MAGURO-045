@@ -30,7 +30,8 @@ IMPORT_HOLDS = {
     'recipient-not-configured': 'Recipient is not configured for this importer.',
     'invalid-message-sender': 'Importer could not obtain a supported From address.',
     'multiple-attachments-not-supported': 'Current importer supports only one attachment per message.',
-    'no-readable-message-body': 'Current importer requires readable text or convertible HTML in the message body.',
+    # Historical sidecars and operator reports may still contain this reason.
+    'no-readable-message-body': 'Legacy importer required readable text or convertible HTML.',
     'decoded-body-too-large': 'Decoded body exceeds the current 16 MiB import limit.',
     'attachment-name-too-long': 'Attachment filename exceeds the current metadata limit.',
     'decoded-attachment-too-large': 'Decoded attachment exceeds the current 16 MiB import limit.',
@@ -148,8 +149,9 @@ def parse_eml(raw, recipient):
         reader.feed('\n'.join(html))
         reader.close()
         body = reader.text().encode('utf-8')
-    if not body.strip():
-        raise ImportRejected('no-readable-message-body')
+    # Empty text is valid: screenshot-only and intentionally blank messages
+    # still have useful headers and/or attachments. Keep the original archived
+    # RFC 5322 message as the recovery source.
     if len(body) > LIMIT:
         raise ImportRejected('decoded-body-too-large')
     filename, attachment = attachments[0] if attachments else ('', None)

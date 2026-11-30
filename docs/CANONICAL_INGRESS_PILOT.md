@@ -103,10 +103,12 @@ trusted authentication assertions.
 the exact envelope recipient, enforces the proposed 25 MiB original limit and
 canonical SMTP bytes/reserved-header checks, and skips legacy body/one-attachment
 extraction. Gateway trace, unique authentication result, aligned passing DKIM,
-SPF/DMARC, spam score, historical cutoff and MIME defect checks remain. The
-allowlist policy's attachment-review gate is retained. Default legacy polling
+SPF/DMARC, historical cutoff and MIME defect checks remain. `X-CF-SpamH-Score`
+is not used as a delivery gate, and one supported attachment is accepted in
+both sender policies. Default legacy polling
 does not pass the option and still uses the existing 16 MiB decoded importer.
-This does not make the active poller capable of delivering screenshot-only mail.
+The common poller also accepts empty-text and screenshot-only messages for its
+legacy one-attachment importer.
 The existing authenticated policy still requires a nonempty supported envelope
 sender and its current alignment rules. Null-sender delivery-status mail and
 legitimate forwarding cases need explicit policy review before public service;

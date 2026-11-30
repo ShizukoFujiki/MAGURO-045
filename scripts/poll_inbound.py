@@ -176,15 +176,11 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
         if not (dkim_ok and passes('dmarc', 'header.from', domain)
                 and passes('spf', 'smtp.mailfrom', envelope)):
             return 'authentication-not-passing-or-aligned'
-        scores = message.get_all('X-CF-SpamH-Score', [])
-        maximum_score = 2 if sender_policy == 'authenticated' else 1
-        if (len(scores) != 1 or not re.fullmatch(r'[0-9]', str(scores[0]).strip())
-                or int(str(scores[0]).strip()) > maximum_score):
-            return 'spam-score-missing-or-needs-review'
         for part in message.walk():
             if part.get_filename() is not None or part.get_content_disposition() == 'attachment':
-                if sender_policy == 'allowlist':
-                    return 'attachment-review'
+                # A single attachment is supported by the importer. Preserve it
+                # as inert bytes; never open or execute it. Sender/authentication
+                # policy remains the admission boundary for every recipient.
                 continue
             if not canonical_mime and part.get_content_type() not in ('multipart/alternative', 'multipart/mixed', 'text/plain', 'text/html'):
                 return 'unsupported-content-review'
@@ -193,8 +189,6 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             # body/one-attachment representation. All gateway checks above remain.
             return 'eligible'
         parsed = parse_eml(raw, metadata.get('envelopeTo', ''))
-        if not parsed['body'].strip():
-            return 'no-plain-text-body'
         return 'eligible'
     except ImportRejected as exc:
         return exc.code

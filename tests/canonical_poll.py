@@ -121,7 +121,8 @@ class PollTests(unittest.TestCase):
         self.assertEqual(self.sends, 0)
 
     def test_held_cache_is_never_delivery_permission(self):
-        self.kv.raw[KEY] = fixture().replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')
+        self.kv.raw[KEY] = fixture().replace(b'dkim=pass header.d=example.test',
+                                               b'dkim=fail header.d=example.test')
         self.assertEqual(self.run_poll(dry_run=False)['held'], 1)
         self.assertEqual(self.run_poll(dry_run=False)['cached'], 1)
         self.assertEqual(self.sends, 0)

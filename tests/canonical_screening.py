@@ -53,14 +53,14 @@ class CanonicalScreeningTests(unittest.TestCase):
                                                      b'dkim=fail header.d=example.test')),
                          'authentication-not-passing-or-aligned')
 
-    def test_gateway_trace_duplicate_results_spam_and_cutoff_remain_required(self):
+    def test_gateway_trace_duplicate_results_and_cutoff_remain_required(self):
         raw = fixture()
         self.assertEqual(self.check(raw.replace(b'by cloudflare-email.net', b'by attacker.example.test')),
                          'missing-gateway-trace')
         self.assertEqual(self.check(b'Authentication-Results: mx.cloudflare.net; dkim=pass\r\n' + raw),
                          'missing-or-ambiguous-authentication')
         self.assertEqual(self.check(raw.replace(b'X-CF-SpamH-Score: 1', b'X-CF-SpamH-Score: 9')),
-                         'spam-score-missing-or-needs-review')
+                         'eligible')
         self.assertEqual(self.check(metadata={**META, 'receivedAt': '2026-10-01T00:00:00Z'}),
                          'historical-message-review')
 
@@ -84,7 +84,7 @@ class CanonicalScreeningTests(unittest.TestCase):
         raw = fixture().split(b'--')[0]
         self.assertEqual(self.check(raw), 'malformed-mime')
 
-    def test_allowlist_attachment_review_policy_is_not_silently_relaxed(self):
+    def test_allowlist_accepts_one_supported_attachment(self):
         result = poll.screen(fixture(), META, {'synthetic@example.test'},
                              poll.timestamp('2026-11-01T00:00:00Z'),
                              {'synthetic@example.test': ['return.example.test']},
@@ -94,7 +94,7 @@ class CanonicalScreeningTests(unittest.TestCase):
         raw = fixture().replace(b'smtp.mailfrom=bounce@example.test', b'smtp.mailfrom=synthetic@example.test')
         self.assertEqual(poll.screen(raw, meta, {'synthetic@example.test'},
                                     poll.timestamp('2026-11-01T00:00:00Z'), canonical_accounts={ACCOUNT}),
-                         'attachment-review')
+                         'eligible')
 
 
 if __name__ == '__main__':
