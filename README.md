@@ -23,6 +23,9 @@ inboxes, composing, replies, and file downloads. The client requires Python 3.9+
 For shared Ubuntu user access, inbox search, and inspecting any mailbox, see
 [Shared Ubuntu mailboxes](docs/LOCAL_USERS.md). Administrator installation is required.
 
+For the public endpoint preflight and iPhone setup checks, see
+[iOS Mail acceptance](docs/IOS_MAIL_ACCEPTANCE.md).
+
 ## Recommended startup
 
 On Ubuntu: `bash start-mailbridge.sh`. On Windows, place
