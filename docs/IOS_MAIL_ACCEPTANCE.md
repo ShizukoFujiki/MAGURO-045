@@ -18,7 +18,7 @@ python3 scripts/check_mail_client_endpoint.py postoffice.hymecymeyseh.fun --json
 ```
 
 It checks globally routable DNS, hostname-verified IMAPS TLS, SMTP STARTTLS,
-and whether each service advertises an authentication mechanism. It does not
+and whether both services advertise PLAIN or LOGIN password authentication. It does not
 use credentials, read a mailbox, send mail, or change server settings. A pass
 is only a network and TLS preflight; it does not prove login, delivery, or
 successful sending. Do not use the temporary `localhost` certificate or a

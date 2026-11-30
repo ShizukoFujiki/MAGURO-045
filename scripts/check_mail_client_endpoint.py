@@ -35,12 +35,16 @@ def imaps_result(host, port, timeout):
         client = imaplib.IMAP4_SSL(
             host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
         auth = sorted(cap for cap in client.capabilities if cap.startswith('AUTH='))
-        return {'ok': bool(auth), 'tls_verified': True,
+        password_auth = sorted({cap.split('=', 1)[1].upper() for cap in auth}
+                               & {'PLAIN', 'LOGIN'})
+        return {'ok': bool(password_auth), 'tls_verified': True,
                 'auth_mechanisms_advertised': auth,
-                'error': None if auth else 'no IMAP AUTH mechanism advertised'}
+                'password_auth_advertised': password_auth,
+                'error': None if password_auth else 'no PLAIN or LOGIN mechanism advertised'}
     except (OSError, ssl.SSLError, imaplib.IMAP4.error) as exc:
         return {'ok': False, 'tls_verified': False,
-                'auth_mechanisms_advertised': [], 'error': type(exc).__name__}
+                'auth_mechanisms_advertised': [], 'password_auth_advertised': [],
+                'error': type(exc).__name__}
     finally:
         if client is not None:
             try:
@@ -56,25 +60,31 @@ def smtp_result(host, port, timeout):
         code, _ = client.connect(host, port)
         if code != 220:
             return {'ok': False, 'tls_verified': False,
-                    'auth_mechanisms_advertised': [], 'error': 'unexpected SMTP greeting'}
+                    'auth_mechanisms_advertised': [], 'password_auth_advertised': [],
+                    'error': 'unexpected SMTP greeting'}
         code, _ = client.ehlo()
         if code != 250 or not client.has_extn('starttls'):
             return {'ok': False, 'tls_verified': False,
-                    'auth_mechanisms_advertised': [], 'error': 'STARTTLS not advertised'}
+                    'auth_mechanisms_advertised': [], 'password_auth_advertised': [],
+                    'error': 'STARTTLS not advertised'}
         code, _ = client.starttls(context=ssl.create_default_context())
         if code != 220:
             return {'ok': False, 'tls_verified': False,
-                    'auth_mechanisms_advertised': [], 'error': 'STARTTLS negotiation failed'}
+                    'auth_mechanisms_advertised': [], 'password_auth_advertised': [],
+                    'error': 'STARTTLS negotiation failed'}
         tls_verified = True
         code, _ = client.ehlo()
-        auth = client.esmtp_features.get('auth', '').split()
-        ok = code == 250 and bool(auth)
+        auth = sorted(method.upper() for method in client.esmtp_features.get('auth', '').split())
+        password_auth = sorted(set(auth) & {'PLAIN', 'LOGIN'})
+        ok = code == 250 and bool(password_auth)
         return {'ok': ok, 'tls_verified': tls_verified,
                 'auth_mechanisms_advertised': auth,
-                'error': None if ok else 'SMTP AUTH not advertised after STARTTLS'}
+                'password_auth_advertised': password_auth,
+                'error': None if ok else 'no PLAIN or LOGIN mechanism advertised after STARTTLS'}
     except (OSError, ssl.SSLError, smtplib.SMTPException) as exc:
         return {'ok': False, 'tls_verified': tls_verified,
-                'auth_mechanisms_advertised': [], 'error': type(exc).__name__}
+                'auth_mechanisms_advertised': [], 'password_auth_advertised': [],
+                'error': type(exc).__name__}
     finally:
         if client.sock is None:
             client.close()
