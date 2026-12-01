@@ -91,21 +91,24 @@ must configure every participating writer with the same checkpoint, verify activ
 account lists and define rollback before any real v2 writes. Never point this
 prototype at the existing live configuration as an unreviewed cutover.
 
-Gateway authentication and spam screening are a mandatory production dependency.
-The pilot now invokes the shared screening parser with an explicit canonical
-account set and generated gateway trace/authentication/spam headers. This exercises
-the real policy parser but is not evidence of Internet authentication: upstream
-storage and gateway assertions are synthetic. Production trust still requires
-the real gateway archive adapter; uploaded .eml files cannot supply their own
-trusted authentication assertions.
+The canonical dispatcher has explicit `authenticated`, `allowlist`, and
+`cloudflare` sender policies. `authenticated` requires the trusted gateway
+trace and sender authentication checks described below. `cloudflare` preserves
+the deployed policy for originals fetched from the authenticated private KV
+archive and checks envelope, cutoff, recipient, and MIME validity; it does not
+require SPF/DKIM/DMARC result headers. This policy is not a spam verdict, and
+`X-CF-SpamH-Score` is not used as a delivery gate. The pilot still uses a
+synthetic upstream; only the configured private archive adapter is trusted.
+Uploaded `.eml` files cannot supply their own trusted archive metadata.
 
 `screen(..., canonical_accounts={...})` opts into full-MIME screening, validates
 the exact envelope recipient, enforces the proposed 25 MiB original limit and
 canonical SMTP bytes/reserved-header checks, and skips legacy body/one-attachment
-extraction. Gateway trace, unique authentication result, aligned passing DKIM,
-SPF/DMARC, historical cutoff and MIME defect checks remain. `X-CF-SpamH-Score`
-is not used as a delivery gate, and one supported attachment is accepted in
-both sender policies. Default legacy polling
+extraction. The `authenticated` policy requires gateway trace, unique
+authentication result, aligned passing DKIM, SPF/DMARC, historical cutoff and
+MIME defect checks. The `cloudflare` policy uses the private archive trust
+boundary and still enforces cutoff, recipient and MIME checks. One supported
+attachment is accepted under both policies. Default legacy polling
 does not pass the option and still uses the existing 16 MiB decoded importer.
 The common poller also accepts empty-text and screenshot-only messages for its
 legacy one-attachment importer.
