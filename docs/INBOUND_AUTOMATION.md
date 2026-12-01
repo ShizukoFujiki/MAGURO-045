@@ -9,6 +9,11 @@ The installed inbound service starts the Mailbridge server service as a dependen
 
 Automatic import requires all of the following:
 
+- With `sender_policy: "cloudflare"`, the message must come from the private
+  Cloudflare KV archive, match its archived envelope, meet the configured
+  `not_before` cutoff, and pass MIME and recipient validation. This preserves
+  the deployed Cloudflare policy and does not require SPF, DKIM, or DMARC result
+  headers. It does not use `X-CF-SpamH-Score` as a delivery gate.
 - With `sender_policy: "authenticated"` (enabled on this host), any valid single
   From address is accepted when the checks below pass. Changing service sender
   addresses and bounce envelope addresses need no allowlist entries. SPF must
@@ -19,7 +24,7 @@ Automatic import requires all of the following:
   that sender in `return_path_domains`. No suffix or wildcard matching occurs.
 - Mail received at or after `not_before`. Set this to activation time, keeping
   older, possibly manually imported mail in review to avoid legacy duplicates.
-- A Cloudflare Received trace and exactly one `mx.cloudflare.net`
+- For `allowlist` and `authenticated` policies, a Cloudflare Received trace and exactly one `mx.cloudflare.net`
   Authentication-Results field. Require SPF pass for the exact envelope sender,
   DKIM pass for the exact From domain (`header.d`, or Cloudflare's `header.i`
   identity domain), and DMARC pass for that domain. Missing,

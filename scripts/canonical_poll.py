@@ -69,7 +69,7 @@ def poll_once(client, spool, ownership, journal, accounts, not_before, *, lmtp, 
     spool, journal, ownership = Path(spool), Path(journal), Path(ownership)
     if type(dry_run) is not bool or type(refresh) is not bool or type(limit) is not int:
         raise ValueError('Use explicit boolean modes and an integer download limit')
-    if (sender_policy not in ('allowlist', 'authenticated')
+    if (sender_policy not in ('allowlist', 'authenticated', 'cloudflare')
             or not isinstance(senders, (set, frozenset))
             or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders)):
         raise ValueError('Invalid canonical sender policy')

@@ -42,9 +42,13 @@ original for fresh mailbox/journal verification; it does not authorize resending
 when the matching journal is absent. Historical receipt-to-migration assignment
 and consistent cutover still need a reviewed deployment plan.
 
-Canonical screening retains trusted gateway trace, aligned DKIM, SPF/DMARC, spam,
-cutoff and MIME/source checks, while accepting full MIME rather than legacy
-one-attachment/body extraction. A failed delivery/verification saves the fixed
+Canonical screening supports explicit sender policies. `authenticated` requires
+trusted gateway trace, aligned DKIM, SPF/DMARC, cutoff and MIME/source checks;
+`cloudflare` trusts originals from the authenticated private KV archive and
+enforces envelope, cutoff, recipient and MIME/source checks without requiring
+SPF/DKIM/DMARC result headers. Neither policy uses `X-CF-SpamH-Score` as a
+delivery gate. Both accept full MIME rather than legacy one-attachment/body
+extraction. A failed delivery/verification saves the fixed
 `canonical-delivery-needs-review` reason when its source digest is known. No private
 exception text/body is logged into the reason. The status report recognizes the
 canonical decision separately from legacy decisions and receipts.
