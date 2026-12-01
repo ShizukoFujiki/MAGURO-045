@@ -25,6 +25,70 @@ from mailbox_reconcile import locate, MessageNotFound
 MAX_RECORDS = 20
 MAX_RESPONSE = MAX_RAW + 65536
 MAX_JOURNAL_BYTES = 2 * MAX_RAW
+MAX_INBOX_UIDS = 1000
+MAX_HEADER_BYTES = 65536
+MAX_LIST_RESPONSE = 1024 * 1024
+
+
+def checked(status, data):
+    if status != 'OK':
+        raise ValueError('IMAP read failed')
+    return data
+
+
+def inbox_id(uidvalidity, uid):
+    return f'{uidvalidity:08x}{uid:08x}' + ('0' * 16)
+
+
+def decode_inbox_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{32}', value) or value[16:] != '0' * 16:
+        raise ValueError('Invalid inbox message identity')
+    uidvalidity, uid = int(value[:8], 16), int(value[8:16], 16)
+    if not uidvalidity or not uid:
+        raise ValueError('Invalid inbox message identity')
+    return uidvalidity, uid
+
+
+def selected_inbox(client):
+    checked(*client.select('INBOX', readonly=True))
+    _, values = client.response('UIDVALIDITY')
+    if (not values or len(values) != 1 or not isinstance(values[0], bytes)
+            or not values[0].isdigit() or not 0 < int(values[0]) <= 0xffffffff):
+        raise ValueError('Missing or invalid INBOX UIDVALIDITY')
+    return int(values[0])
+
+
+def fetch_inbox_header(client, uid):
+    data = checked(*client.uid('FETCH', str(uid),
+                               '(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])'))
+    parts = [item for item in data if isinstance(item, tuple) and len(item) == 2]
+    if not parts:
+        return None
+    if len(parts) != 1 or not all(isinstance(part, bytes) for part in parts[0]):
+        raise ValueError('Incomplete IMAP header response')
+    description, header = parts[0]
+    returned = re.findall(rb'\bUID\s+(\d+)\b', description)
+    sizes = re.findall(rb'\bRFC822\.SIZE\s+(\d+)\b', description)
+    if (returned != [str(uid).encode('ascii')] or len(sizes) != 1
+            or len(header) > MAX_HEADER_BYTES):
+        raise PilotLimit('IMAP message or header exceeds pilot limit')
+    return header, int(sizes[0])
+
+
+def fetch_inbox_raw(client, uid, expected_size):
+    if expected_size > MAX_RAW:
+        raise PilotLimit('IMAP message exceeds original download limit')
+    data = checked(*client.uid('FETCH', str(uid), '(UID BODY.PEEK[])'))
+    parts = [item for item in data if isinstance(item, tuple) and len(item) == 2]
+    if not parts:
+        return None
+    if len(parts) != 1 or not all(isinstance(part, bytes) for part in parts[0]):
+        raise ValueError('Incomplete IMAP message response')
+    description, raw = parts[0]
+    returned = re.findall(rb'\bUID\s+(\d+)\b', description)
+    if returned != [str(uid).encode('ascii')] or len(raw) != expected_size or len(raw) > MAX_RAW:
+        raise ValueError('IMAP message identity or size changed')
+    return raw
 
 
 class PilotLimit(ValueError):
@@ -124,7 +188,72 @@ def records(config, address, delivery_id=None, after=None):
         return rows, len(sizes) > count
 
 
+def imap_inbox_read(config, account, raw_id=None, after=None):
+    cursor_uid = None
+    requested_validity = None
+    if raw_id is not None:
+        requested_validity, cursor_uid = decode_inbox_id(raw_id)
+    elif after is not None:
+        requested_validity, cursor_uid = decode_inbox_id(after)
+    client = imap_session(config, account)
+    try:
+        validity = selected_inbox(client)
+        if requested_validity is not None and requested_validity != validity:
+            return 409, b'Inbox changed; restart the listing\n'
+        if raw_id is not None:
+            header, size = fetch_inbox_header(client, cursor_uid)
+            if header is None:
+                return 404, b'Not found\n'
+            raw = fetch_inbox_raw(client, cursor_uid, size)
+            return (404, b'Not found\n') if raw is None else (200, raw)
+
+        data = checked(*client.uid('SEARCH', None, 'ALL'))
+        if len(data) != 1 or not isinstance(data[0], bytes):
+            raise ValueError('Invalid IMAP inbox search response')
+        values = data[0].split()
+        if (len(values) > MAX_INBOX_UIDS or any(not item.isdigit() or not 0 < int(item) <= 0xffffffff
+                                                 for item in values)
+                or len(set(values)) != len(values)):
+            raise PilotLimit('INBOX listing exceeds pilot limit')
+        uids = sorted(int(item) for item in values if cursor_uid is None or int(item) > cursor_uid)
+        selected = uids[:MAX_RECORDS]
+        messages = []
+        for uid in selected:
+            fetched = fetch_inbox_header(client, uid)
+            if fetched is None:
+                # A concurrent expunge after SEARCH is a transiently stale view;
+                # skip it and let the next listing start from the caller's cursor.
+                continue
+            header, _ = fetched
+            parsed = BytesParser(policy=policy.default).parsebytes(header, headersonly=True)
+            messages.append({'id': inbox_id(validity, uid), 'folder': 'INBOX',
+                             'uidvalidity': validity, 'uid': uid,
+                             'subject': str(parsed.get('Subject', ''))[:2048],
+                             'from': str(parsed.get('From', ''))[:2048],
+                             'to': str(parsed.get('To', ''))[:2048]})
+        more = len(uids) > MAX_RECORDS
+        next_cursor = inbox_id(validity, selected[-1]) if more and selected else None
+        result = {'account': account['address'], 'messages': messages, 'next_cursor': next_cursor}
+        body = json.dumps(result, ensure_ascii=True).encode()
+        if len(body) > MAX_LIST_RESPONSE:
+            raise PilotLimit('INBOX listing response exceeds pilot limit')
+        return 200, body
+    finally:
+        try:
+            client.logout()
+        except (OSError, imaplib.IMAP4.error):
+            client.shutdown()
+
+
 def mailbox_read(config, account, path):
+    inbox_cursor = re.fullmatch(r'/v1/mailbox/inbox\?after=([0-9a-f]{32})', path)
+    if path == '/v1/mailbox/inbox':
+        return imap_inbox_read(config, account)
+    if inbox_cursor:
+        return imap_inbox_read(config, account, after=inbox_cursor.group(1))
+    inbox_raw = re.fullmatch(r'/v1/mailbox/inbox/([0-9a-f]{32})/raw', path)
+    if inbox_raw:
+        return imap_inbox_read(config, account, raw_id=inbox_raw.group(1))
     raw_id = None
     after = None
     cursor = re.fullmatch(r'/v1/mailbox/messages\?after=([0-9a-f]{32})', path)

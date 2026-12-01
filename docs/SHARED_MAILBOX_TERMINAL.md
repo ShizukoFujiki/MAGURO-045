@@ -14,9 +14,13 @@ or shared.token file. Do not put a token in a command argument or URL.
 
 ```sh
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 inbox
+python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 inbox --imap
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 read DELIVERY_ID
+python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 read IMAP_ID --imap
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 \
   download DELIVERY_ID --output /private/mail/original.eml
+python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 \
+  download IMAP_ID --imap --output /private/mail/original.eml
 ```
 
 Each command prompts unless the environment variable is already set. To use a
@@ -38,6 +42,13 @@ without a next_cursor field are supported; that server still has its old listing
 limits. Larger mailbox traversal requires the pagination server change (PR #15).
 The pagination server's per-page snapshots are not a frozen mailbox snapshot.
 
+By default, `inbox`, `read` and `download` use journal-marked delivery IDs.
+Add `--imap` to list or fetch ordinary messages directly from the authenticated
+Dovecot `INBOX`, including messages that have no journal record. IMAP IDs are
+derived from UIDVALIDITY and UID; they become stale if that mailbox is recreated
+or the message is expunged. The pilot caps INBOX discovery at 1,000 UIDs and
+lists 20 headers per page. It does not discover Sent or other folders.
+
 `read` prints bounded headers, inert body text and attachment names. HTML is
 converted to text; scripts, styles, remote images and links are not executed or
 opened. Terminal control/format characters are replaced. Body output is shortened
@@ -53,9 +64,10 @@ launches a browser, attachment viewer or external program for message content.
 
 ## Limits and validation
 
-Only inbox listing, read and original-MIME download are implemented. Sending,
-flag changes, folder management, individual attachment extraction, general mail
-discovery, live migration and service deployment remain outside this client.
+Only read-only inbox listing, read and original-MIME download are implemented.
+Sending, flag changes, folder management, individual attachment extraction,
+discovery outside INBOX, live migration and service deployment remain outside
+this client.
 Responses are bounded (1 MiB per listing page, 25 MiB plus 64 KiB per original)
 with per-request socket timeouts. Whole-operation deadlines and streaming remain
 future hardening; a page limit is not a wall-clock guarantee. Server credentials
