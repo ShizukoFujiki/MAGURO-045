@@ -145,10 +145,15 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             return 'ambiguous-sender'
         sender = from_headers[0].addresses[0].addr_spec.lower()
         envelope = metadata.get('envelopeFrom', '').lower()
-        if sender_policy not in ('allowlist', 'authenticated'):
+        if sender_policy not in ('allowlist', 'authenticated', 'cloudflare'):
             return 'invalid-sender-policy'
         if not ADDRESS.fullmatch(sender):
             return 'ambiguous-sender'
+        if sender_policy == 'cloudflare':
+            # poll_once verifies the raw message and envelope against the
+            # private KV archive written by the Cloudflare email Worker.
+            parse_eml(raw, metadata.get('envelopeTo', ''))
+            return 'eligible'
         if sender_policy == 'allowlist' and sender not in senders:
             return 'sender-not-allowed'
         if sender_policy == 'authenticated' and not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope):
@@ -327,8 +332,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
 def load_config(path):
     config = json.loads(private_bytes(path, 65536))
     senders = config.get('allowed_senders')
-    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated'):
-        raise ValueError('sender_policy must be allowlist or authenticated')
+    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated', 'cloudflare'):
+        raise ValueError('sender_policy must be allowlist, authenticated, or cloudflare')
     if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
         raise ValueError('allowed_senders must be a list of lowercase email addresses')
     validate_return_path_domains(config.get('return_path_domains', {}), senders)
