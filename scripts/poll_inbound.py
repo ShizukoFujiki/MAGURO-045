@@ -107,6 +107,25 @@ def adapter_for_recipient(recipient, default_url, default_token, mailbox_routes=
     return route['url'], route['token']
 
 
+def pilot_route_for_message(path, digest, recipient, pilot, *, received_at=None, assign=False):
+    """Use a durable route decision before import, including after a failed acknowledgment."""
+    marker = path.with_suffix('.pilot-route.json')
+    try:
+        saved = json.loads(private_bytes(marker, 4096))
+    except FileNotFoundError:
+        saved = None
+    if saved is None:
+        if (not assign or pilot is None or recipient != pilot['recipient']
+                or timestamp(received_at) < timestamp(pilot['not_before'])):
+            return None
+        saved = {'version': 1, 'source_key': digest, 'recipient': recipient, 'url': pilot['url']}
+        save_receipt(marker, saved)
+    if pilot is None or recipient != pilot['recipient'] or saved != {
+            'version': 1, 'source_key': digest, 'recipient': recipient, 'url': pilot['url']}:
+        raise ValueError('Saved pilot route does not match the current mailbox adapter')
+    return pilot['url'], pilot['token']
+
+
 def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_policy='allowlist'):
     """Only for bytes fetched from our trusted Cloudflare archive, never arbitrary EML.
 
@@ -197,7 +216,7 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
 
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
               return_path_domains=None, sender_policy='allowlist', refresh=False,
-              import_backend='c-api', mailbox_routes=None, mailbox_route_config=None):
+              import_backend='c-api', mailbox_routes=None, mailbox_route_config=None, pilot=None):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
@@ -211,7 +230,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
         if import_backend not in ('c-api', 'dovecot-imap-api'):
             raise ValueError('import_backend must be c-api or dovecot-imap-api')
         policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy,
-                                  import_backend, mailbox_route_config)
+                                  import_backend, {'routes': mailbox_route_config,
+                                                   'pilot': {k: v for k, v in (pilot or {}).items() if k != 'token'}})
         for path in sorted(spool.glob('*.eml')):
             key = 'pending/' + path.name
             if not KEY.fullmatch(key):
@@ -248,8 +268,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                         raise ValueError('Archived raw differs from acknowledgment')
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
-                        route_url, route_token = adapter_for_recipient(
-                            receipt['recipient'], url, token, mailbox_routes)
+                        route_url, route_token = (pilot_route_for_message(path, digest, receipt['recipient'], pilot)
+                                                  or adapter_for_recipient(receipt['recipient'], url, token, mailbox_routes))
                         acknowledge(client, path, receipt['message_id'], route_url, route_token)
                     remember('processed')
                     counts['processed'] += 1
@@ -257,8 +277,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
-                    route_url, route_token = adapter_for_recipient(
-                        local['recipient'], url, token, mailbox_routes)
+                    route_url, route_token = (pilot_route_for_message(path, digest, local['recipient'], pilot)
+                                              or adapter_for_recipient(local['recipient'], url, token, mailbox_routes))
                     acknowledge(client, path, local['message_id'], route_url, route_token,
                                 dry_run=dry_run)
                     remember('processed')
@@ -286,9 +306,13 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     continue
                 counts['eligible'] += 1
                 if not dry_run:
+                    selected = pilot_route_for_message(path, digest, metadata['envelopeTo'], pilot,
+                                                       received_at=metadata.get('receivedAt'), assign=True)
+                    if selected:
+                        route_url, route_token = selected
                     mid = import_message(path, metadata['envelopeTo'], route_url or url,
                                          route_token or token,
-                                         raw_import=import_backend == 'dovecot-imap-api')
+                                         raw_import=selected is not None or import_backend == 'dovecot-imap-api')
                     acknowledge(client, path, mid, route_url or url, route_token or token)
                     counts['imported'] += 1
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -319,6 +343,13 @@ def load_config(path):
     if backend not in ('c-api', 'dovecot-imap-api'):
         raise ValueError('import_backend must be c-api or dovecot-imap-api')
     route_config = config.get('mailbox_routes')
+    pilot = config.get('pilot_mailbox_route')
+    if pilot is not None:
+        if (backend != 'c-api' or route_config is not None or not isinstance(pilot, dict)
+                or set(pilot) != {'recipient', 'url', 'token_file', 'not_before'}):
+            raise ValueError('The single-mailbox pilot requires the default C backend and an exact route')
+        validate_mailbox_routes({pilot['recipient']: {'url': pilot['url'], 'token_file': pilot['token_file']}})
+        timestamp(pilot['not_before'])
     if route_config is None:
         if not Path(config.get('mailbridge_token_file', '')).is_absolute():
             raise ValueError('mailbridge_token_file must be an absolute path')
@@ -358,6 +389,12 @@ def main():
     config = load_config(args.config)
     cloud_token = private_bytes(Path(config['cloudflare_token_file']), 4096).decode('ascii').strip()
     route_config = config.get('mailbox_routes')
+    pilot = config.get('pilot_mailbox_route')
+    if pilot is not None:
+        pilot_token = private_bytes(Path(pilot['token_file']), 257).decode('ascii').strip()
+        if not pilot_token:
+            raise ValueError('Pilot mailbox credential file must not be empty')
+        pilot = {**pilot, 'token': pilot_token}
     runtime_routes = None
     if route_config is None:
         token = private_bytes(Path(config['mailbridge_token_file']), 256 + 1).decode('ascii').strip()
@@ -382,7 +419,7 @@ def main():
                        return_path_domains=config.get('return_path_domains', {}),
                        sender_policy=config.get('sender_policy', 'allowlist'), refresh=args.refresh,
                        import_backend=config.get('import_backend', 'c-api'),
-                       mailbox_routes=runtime_routes, mailbox_route_config=route_config)
+                       mailbox_routes=runtime_routes, mailbox_route_config=route_config, pilot=pilot)
     print(json.dumps(result, sort_keys=True))
     if result['errors']:
         raise SystemExit(1)
