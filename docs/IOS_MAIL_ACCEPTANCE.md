@@ -1,6 +1,35 @@
 # iOS Mail acceptance
 
-Status: the checklist is prepared; public client readiness is not established.
+Status: the one-mailbox Apple Mail pilot works over Tailscale. Public client
+readiness is not established.
+
+## Verified private pilot and public-access status — December 2, 2026
+
+Auroraixion reports the selected iPhone mailbox signed in over IMAPS on port
+993 and sent through authenticated SMTP submission on port 587 while connected
+to Tailscale. A controlled AOL message, including attachments, arrived in the
+iPhone Inbox; pilot outbound mail reached AOL. Reconnecting Tailscale recovered
+one transient DNS error. This verifies the private pilot path only.
+
+New mail for the pilot address is routed to Dovecot. Historical mail remains in
+the legacy store, and other recipients retain their existing routes. The pilot
+does not establish a complete historical import or a publicly reachable service.
+
+DevOps reports that the server has global IPv6 addresses and a default IPv6
+route, but inbound IPv6 has not been verified. The Linksys reports a private
+WAN IPv4 address; its IPv6 firewall controls were not exposed through UPnP.
+DevOps is checking **Security → Firewall → IPv6 Port Services** in the router
+dashboard. Public DNS, router firewall, and mail-service changes have not been
+made. Keep using the working Tailscale pilot until the external path is
+reviewed and accepted.
+
+Before public cellular testing, confirm inbound IPv6 reachability and address
+stability (or select an owner-approved TCP relay), review narrow router and host
+firewall rules for only the required mail ports, verify the listener bindings
+and trusted hostname certificate, and publish the matching DNS record only
+after those gates pass. Then run the read-only preflight below from outside the
+server LAN and complete the iPhone acceptance checks with Tailscale disabled.
+Do not treat the server's global IPv6 address alone as proof of inbound access.
 
 ## Before configuring the iPhone
 
