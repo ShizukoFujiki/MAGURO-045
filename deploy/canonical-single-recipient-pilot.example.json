@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "spool": "/srv/mailbridge/private/inbound",
+  "journal": "/srv/mailbridge/private/canonical-journal",
+  "ownership": "/srv/mailbridge/private/ingress-ownership",
+  "accounts": [
+    {
+      "address": "auroraixion@hymecymeyseh.fun",
+      "password_file": "/srv/mailbridge/private/passwords/auroraixion"
+    }
+  ],
+  "cloudflare": {
+    "account_id": "REPLACE_WITH_ARCHIVE_ACCOUNT_ID",
+    "namespace_id": "REPLACE_WITH_ARCHIVE_NAMESPACE_ID",
+    "token_file": "/srv/mailbridge/private/cloudflare-token"
+  },
+  "imap": {
+    "host": "127.0.0.1",
+    "port": 993,
+    "server_name": "postoffice.hymecymeyseh.fun",
+    "ca_file": null
+  },
+  "lmtp": {
+    "host": "127.0.0.1",
+    "port": 2524
+  },
+  "policy": {
+    "not_before": "REPLACE_WITH_REVIEWED_PILOT_CUTOFF",
+    "sender_policy": "cloudflare",
+    "allowed_senders": [],
+    "return_path_domains": {}
+  },
+  "download_limit": 100
+}

@@ -164,8 +164,9 @@ class Screening(unittest.TestCase):
         raw += b'<head><style>hidden</style></head><p>Order &amp; receipt</p><script>evil()</script><p>Total: $20</p>'
         self.assertEqual(parse_eml(raw, META['envelopeTo'])['body'], b'Order & receipt\nTotal: $20')
         self.assertEqual(self.check(raw), 'eligible')
-        with self.assertRaises(ValueError):
-            parse_eml(raw.split(b'<head>')[0] + b'<script>hidden</script>', META['envelopeTo'])
+        script_only = raw.split(b'<head>')[0] + b'<script>hidden</script>'
+        self.assertEqual(parse_eml(script_only, META['envelopeTo'])['body'], b'')
+        self.assertEqual(self.check(script_only), 'eligible')
 
 class HoldReasons(unittest.TestCase):
     def test_screenshot_only_message_is_valid(self):

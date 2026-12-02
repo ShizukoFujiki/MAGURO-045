@@ -96,6 +96,25 @@ class CacheTests(unittest.TestCase):
             transition(root, META['envelopeTo'], 0, 'legacy', 'paused')
         return root
 
+    def test_canonical_owner_pause_after_poll_snapshot_blocks_legacy_ack_repair(self):
+        from mailbox_ingress_owner import transition
+
+        recipient = META['envelopeTo']
+        root = self.ownership()
+        transition(root, recipient, 1, 'paused', 'canonical', checkpoint_sha256='a' * 64)
+        path, _ = self.seed(processed=True, raw=RAW)
+        path.with_suffix('.ack.json').unlink()
+        fetch = poll.fetch_pending
+
+        def pause_after_snapshot(*args, **kwargs):
+            transition(root, recipient, 2, 'canonical', 'paused')
+            return fetch(*args, **kwargs)
+
+        with patch.object(poll, 'fetch_pending', side_effect=pause_after_snapshot):
+            with patch.object(poll, 'acknowledge') as ack:
+                self.assertEqual(self.run_poll(ingress_ownership=root)['errors'], 1)
+                ack.assert_not_called()
+
     def test_paused_owner_blocks_pending_import_and_receipt_recovery(self):
         root = self.ownership()
         path, key = self.seed(raw=RAW)

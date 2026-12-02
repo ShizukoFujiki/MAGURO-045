@@ -93,7 +93,7 @@ def load(path):
     policy = value['policy']
     if (not isinstance(policy, dict) or set(policy) != {'not_before', 'sender_policy',
                                                       'allowed_senders', 'return_path_domains'}
-            or policy['sender_policy'] not in ('allowlist', 'authenticated')
+            or policy['sender_policy'] not in ('allowlist', 'authenticated', 'cloudflare')
             or not isinstance(policy['allowed_senders'], list)
             or any(not isinstance(a, str) or not ADDRESS.fullmatch(a) for a in policy['allowed_senders'])):
         raise ValueError('Invalid gateway screening policy')

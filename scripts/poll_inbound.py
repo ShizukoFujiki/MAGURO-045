@@ -16,7 +16,7 @@ import re
 import sys
 
 from ack_inbound import acknowledge, private_bytes, save_receipt
-from mailbox_ingress_owner import legacy_writer, read as read_ownership
+from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership, writer
 from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
 from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, parse_eml
@@ -106,10 +106,18 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
             return 'ambiguous-sender'
         sender = from_headers[0].addresses[0].addr_spec.lower()
         envelope = metadata.get('envelopeFrom', '').lower()
-        if sender_policy not in ('allowlist', 'authenticated'):
+        if sender_policy not in ('allowlist', 'authenticated', 'cloudflare'):
             return 'invalid-sender-policy'
         if not ADDRESS.fullmatch(sender):
             return 'ambiguous-sender'
+        if sender_policy == 'cloudflare':
+            # The operator-selected policy trusts the authenticated private
+            # Cloudflare KV archive instead of requiring sender-authentication
+            # headers, which are not present or uniform for every source.
+            if canonical_mime:
+                return 'eligible'
+            parse_eml(raw, metadata.get('envelopeTo', ''))
+            return 'eligible'
         if sender_policy == 'allowlist' and sender not in senders:
             return 'sender-not-allowed'
         if sender_policy == 'authenticated' and not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+", envelope):
@@ -196,18 +204,36 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
         return 'malformed-message-or-metadata'
 
 
+def legacy_ack_writer(root, recipient, canonical_accounts):
+    # Verified legacy history may be repaired under canonical ownership. Recheck
+    # the expected owner and hold the gate through the acknowledgment write.
+    if recipient in canonical_accounts:
+        return writer(root, recipient, 'canonical')
+    return legacy_writer(root, recipient)
+
+
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
               return_path_domains=None, sender_policy='allowlist', refresh=False, ingress_ownership=None):
     prepare_spool(spool)
     lock = os.open(spool / '.poll.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0, 'errors': 0, 'cached': 0}
+    counts = {'imported': 0, 'held': 0, 'eligible': 0, 'processed': 0,
+              'delegated': 0, 'errors': 0, 'cached': 0}
     try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Another inbound poll is already running') from None
+        canonical_accounts = frozenset()
+        if ingress_ownership is not None:
+            with locked(ingress_ownership) as fd:
+                checkpoint = read_ownership(fd)
+            canonical_accounts = frozenset(
+                address for address, state in checkpoint['accounts'].items()
+                if state['owner'] == 'canonical')
+        receipt_backend = 'either' if canonical_accounts else 'legacy'
         listed = {}
-        fetch_pending(client, spool, limit, listed=listed)
+        fetch_pending(client, spool, limit, listed=listed, receipt_backend=receipt_backend,
+                      receipt_accounts=canonical_accounts or None)
         policy_key = cache_policy(senders, not_before, return_path_domains, sender_policy)
         for path in sorted(spool.glob('*.eml')):
             key = 'pending/' + path.name
@@ -239,13 +265,23 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                         'tag': cache_tag(path, digest, policy_key, listed.get(key)),
                         'checked_at': datetime.now(timezone.utc).isoformat()})
 
-                receipt = read_receipt(client, key)
+                receipt = read_receipt(client, key, backend=receipt_backend,
+                                       accounts=canonical_accounts or None)
                 if receipt is not None:
                     if receipt['source_key'] != digest:
                         raise ValueError('Archived raw differs from acknowledgment')
+                    if receipt['version'] == 2:
+                        metadata = client.get_metadata(key)
+                        if (receipt['recipient'] not in canonical_accounts
+                                or metadata.get('envelopeTo') != receipt['recipient']
+                                or client.get_value(key) != raw):
+                            raise ValueError('Canonical receipt differs from the archived source')
+                        counts['delegated'] += 1
+                        continue
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
-                        with legacy_writer(ingress_ownership, receipt['recipient']):
+                        recipient = receipt['recipient']
+                        with legacy_ack_writer(ingress_ownership, recipient, canonical_accounts):
                             acknowledge(client, path, receipt['message_id'], url, token)
                     remember('processed')
                     counts['processed'] += 1
@@ -253,7 +289,7 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
-                    with legacy_writer(ingress_ownership, local['recipient']):
+                    with legacy_ack_writer(ingress_ownership, local['recipient'], canonical_accounts):
                         acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
                     remember('processed')
                     counts['processed'] += 1
@@ -263,6 +299,9 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 metadata = client.get_metadata(key)
                 if client.get_value(key) != raw:
                     raise ValueError('Local and cloud originals differ')
+                if metadata.get('envelopeTo') in canonical_accounts:
+                    counts['delegated'] += 1
+                    continue
                 reason = screen(raw, metadata, senders, not_before, return_path_domains, sender_policy)
                 decision = {'version': 1, 'source_key': digest, 'reason': reason,
                             'checked_at': datetime.now(timezone.utc).isoformat()}
@@ -289,8 +328,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
 def load_config(path):
     config = json.loads(private_bytes(path, 65536))
     senders = config.get('allowed_senders')
-    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated'):
-        raise ValueError('sender_policy must be allowlist or authenticated')
+    if config.get('sender_policy', 'allowlist') not in ('allowlist', 'authenticated', 'cloudflare'):
+        raise ValueError('sender_policy must be allowlist, authenticated, or cloudflare')
     if not isinstance(senders, list) or any(not isinstance(s, str) or not ADDRESS.fullmatch(s) for s in senders):
         raise ValueError('allowed_senders must be a list of lowercase email addresses')
     if 'ingress_ownership' in config:
