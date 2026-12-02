@@ -16,7 +16,7 @@ import re
 import sys
 
 from ack_inbound import acknowledge, private_bytes, save_receipt
-from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership
+from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership, writer
 from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
 from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, parse_eml
@@ -204,6 +204,14 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
         return 'malformed-message-or-metadata'
 
 
+def legacy_ack_writer(root, recipient, canonical_accounts):
+    # Verified legacy history may be repaired under canonical ownership. Recheck
+    # the expected owner and hold the gate through the acknowledgment write.
+    if recipient in canonical_accounts:
+        return writer(root, recipient, 'canonical')
+    return legacy_writer(root, recipient)
+
+
 def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, limit=100,
               return_path_domains=None, sender_policy='allowlist', refresh=False, ingress_ownership=None):
     prepare_spool(spool)
@@ -272,22 +280,17 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                         continue
                     # Reconstruct a missing local receipt only after full verification.
                     if not path.with_suffix('.ack.json').exists() and not dry_run:
-                        if receipt['recipient'] in canonical_accounts:
+                        recipient = receipt['recipient']
+                        with legacy_ack_writer(ingress_ownership, recipient, canonical_accounts):
                             acknowledge(client, path, receipt['message_id'], url, token)
-                        else:
-                            with legacy_writer(ingress_ownership, receipt['recipient']):
-                                acknowledge(client, path, receipt['message_id'], url, token)
                     remember('processed')
                     counts['processed'] += 1
                     continue
                 if path.with_suffix('.ack.json').exists():
                     # KV can briefly return a stale absence after a successful write.
                     local = json.loads(private_bytes(path.with_suffix('.ack.json'), 4096))
-                    if local['recipient'] in canonical_accounts:
+                    with legacy_ack_writer(ingress_ownership, local['recipient'], canonical_accounts):
                         acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
-                    else:
-                        with legacy_writer(ingress_ownership, local['recipient']):
-                            acknowledge(client, path, local['message_id'], url, token, dry_run=dry_run)
                     remember('processed')
                     counts['processed'] += 1
                     continue
