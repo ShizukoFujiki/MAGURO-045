@@ -15,21 +15,21 @@ New mail for the pilot address is routed to Dovecot. Historical mail remains in
 the legacy store, and other recipients retain their existing routes. The pilot
 does not establish a complete historical import or a publicly reachable service.
 
-DevOps reports that the server has global IPv6 addresses and a default IPv6
-route, but inbound IPv6 has not been verified. The Linksys reports a private
-WAN IPv4 address; its IPv6 firewall controls were not exposed through UPnP.
-DevOps is checking **Security → Firewall → IPv6 Port Services** in the router
-dashboard. Public DNS, router firewall, and mail-service changes have not been
-made. Keep using the working Tailscale pilot until the external path is
-reviewed and accepted.
+DevOps's later December 2 network check supersedes the earlier global-IPv6
+observation: the Linksys showed private IPv6 on WAN and LAN, while Ubuntu
+selected a private source address and its public IPv6 addresses were deprecated.
+Direct inbound IPv6 on the current connection is therefore not established.
+No public relay, DNS, router firewall, or mail-service change has been made.
 
-Before public cellular testing, confirm inbound IPv6 reachability and address
-stability (or select an owner-approved TCP relay), review narrow router and host
-firewall rules for only the required mail ports, verify the listener bindings
-and trusted hostname certificate, and publish the matching DNS record only
-after those gates pass. Then run the read-only preflight below from outside the
-server LAN and complete the iPhone acceptance checks with Tailscale disabled.
-Do not treat the server's global IPv6 address alone as proof of inbound access.
+The current candidate is an always-on computer on a separate internet
+connection, after its public reachability and router access are verified, with a
+WireGuard tunnel back to `hymecymeyseh`. That topology has not yet been set up or
+tested. Before public cellular testing, confirm the tunnel and narrowly scoped
+routing for IMAPS 993 and SMTP submission 587, review host and router firewall
+rules, verify listener bindings and the trusted certificate for the mail
+hostname, then publish matching DNS. Run the read-only preflight below from
+outside the server LAN and complete iPhone acceptance with Tailscale disabled.
+Keep the working Tailscale pilot until those checks pass.
 
 ## Before configuring the iPhone
 
