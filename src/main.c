@@ -196,6 +196,35 @@ static bool authorized(const char *s) {
 static int open_message(const char *id) {
     return openat(store, id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
+/* Existing-message write authorization must use the identity saved when the
+ * message was created, not caller-controlled headers on a later request. */
+static bool stored_identity_matches(const char *path, const char *from, const char *to) {
+    const char *prefix = "/v1/messages/";
+    if (strncmp(path, prefix, strlen(prefix))) return false;
+    const char *tail = path + strlen(prefix);
+    if (strlen(tail) < 32) return false;
+    char id[33];
+    memcpy(id, tail, 32); id[32] = 0;
+    if (!valid_id(id)) return false;
+
+    char expected[2 * 255 + 32];
+    int expected_n = snprintf(expected, sizeof expected,
+                              "{\"from\":\"%s\",\"to\":\"%s\",", from, to);
+    if (expected_n <= 0 || (size_t)expected_n >= sizeof expected) return false;
+    int message = open_message(id);
+    if (message < 0) return false;
+    int metadata = openat(message, "metadata", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    close(message);
+    if (metadata < 0) return false;
+    struct stat st;
+    bool ok = fstat(metadata, &st) == 0 && S_ISREG(st.st_mode) &&
+              st.st_size >= expected_n && st.st_size <= 4096;
+    char actual[sizeof expected];
+    if (ok) ok = read_all(metadata, actual, (size_t)expected_n) &&
+                 !memcmp(actual, expected, (size_t)expected_n);
+    close(metadata);
+    return ok;
+}
 /* Write then rename: readers see a complete old or new file. */
 static bool save(int dir, const char *name, const void *body, size_t n) {
     int f = openat(dir, ".pending", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
@@ -627,6 +656,10 @@ static void handle(int c) {
     if (legacy_gate_socket && legacy_write_request(method, path)) {
         if (!env.present[0] || !env.present[1]) {
             free(body); error_response(c, 400, "Ownership-gated writes require From and To addresses\n"); return;
+        }
+        if (strcmp(path, "/v1/messages") &&
+            !stored_identity_matches(path, env.from, env.to)) {
+            free(body); error_response(c, 409, "Stored message identity does not match write request\n"); return;
         }
         gate = legacy_gate_acquire(env.from, env.to);
         if (gate == -2) {
