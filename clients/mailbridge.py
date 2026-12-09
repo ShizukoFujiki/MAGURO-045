@@ -227,7 +227,8 @@ class Client:
         mid = json.loads(self.request('POST', 'messages', content, headers))['id']
         if attachment is not None:
             try:
-                self.request('PUT', f'messages/{mid}/attachment', attachment)
+                self.request('PUT', f'messages/{mid}/attachment', attachment,
+                             {'X-Mailbridge-From': self.address, 'X-Mailbridge-To': to})
             except RuntimeError as exc:
                 raise RuntimeError(f'Message {mid} was saved, but attachment upload failed. '
                                    f'Retry with: attach {mid} "{filename}". {exc}') from None
@@ -257,11 +258,14 @@ class Client:
 
     def attach(self, ref, filename):
         mid = self.resolve(ref)
+        meta = self.metadata(mid)
         with Path(filename).expanduser().open('rb') as source:
             data = source.read(LIMIT + 1)
         if len(data) > LIMIT:
             raise ValueError('Attachment exceeds 16 MiB')
-        self.request('PUT', f'messages/{mid}/attachment', data)
+        ownership = ({'X-Mailbridge-From': meta['from'], 'X-Mailbridge-To': meta['to']}
+                     if meta.get('from') and meta.get('to') else {})
+        self.request('PUT', f'messages/{mid}/attachment', data, ownership)
         print('Attachment uploaded. Original attachment label is unchanged.')
 
 

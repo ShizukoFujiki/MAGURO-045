@@ -17,10 +17,13 @@ import sqlite3
 import ssl
 import stat
 import struct
+import threading
 
 from ack_inbound import private_bytes
 from mailbox_delivery import ADDRESS, MAX_RAW, private_file
+from mailbox_ingress_owner import legacy_writers, OwnershipRequired
 from mailbox_reconcile import locate, MessageNotFound
+from mailbox_inventory import directory
 
 MAX_RECORDS = 20
 MAX_RESPONSE = MAX_RAW + 65536
@@ -57,6 +60,13 @@ def load_config(path):
                 or not isinstance(account.get('password'), str) or not account['password']):
             raise ValueError('Invalid or duplicated account credential configuration')
         seen.add(digest)
+    ownership_root = config.get('ingress_ownership')
+    if ownership_root is not None:
+        if not isinstance(ownership_root, str) or not Path(ownership_root).is_absolute():
+            raise ValueError('Ingress ownership must be an explicit absolute directory')
+        with directory(ownership_root) as fd:
+            from mailbox_ingress_owner import read as read_ownership
+            read_ownership(fd)
     return config
 
 
@@ -218,10 +228,55 @@ class Handler(socketserver.BaseRequestHandler):
             pass
 
 
+class LegacyWriteGateHandler(socketserver.BaseRequestHandler):
+    """Hold the ownership checkpoint lock until the C API closes its socket."""
+    def exact(self, length):
+        data = bytearray()
+        while len(data) < length:
+            chunk = self.request.recv(length - len(data))
+            if not chunk:
+                raise EOFError
+            data.extend(chunk)
+        return bytes(data)
+
+    def field(self):
+        length = struct.unpack('!I', self.exact(4))[0]
+        if not 1 <= length <= 254:
+            raise ValueError('Invalid mailbox address frame')
+        return self.exact(length).decode('ascii')
+
+    def handle(self):
+        self.request.settimeout(10)
+        try:
+            _, uid, _ = struct.unpack('3i', self.request.getsockopt(
+                socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                return
+            sender, recipient = self.field(), self.field()
+            with legacy_writers(self.server.ownership_root, (sender, recipient)):
+                self.request.settimeout(None)
+                self.request.sendall(b'A')
+                # The C API holds the checkpoint lock throughout the write.
+                while self.request.recv(1):
+                    raise ValueError('Unexpected gate payload')
+        except OwnershipRequired:
+            try:
+                self.request.sendall(b'D')
+            except OSError:
+                pass
+        except (OSError, EOFError, ValueError, TypeError, UnicodeError):
+            try:
+                self.request.sendall(b'E')
+            except OSError:
+                pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--socket', type=Path, required=True)
+    parser.add_argument('--gate-socket', type=Path,
+                        help='Optional private socket for cooperating legacy C API writes')
     args = parser.parse_args()
     os.umask(0o077)
     config = load_config(args.config)
@@ -230,6 +285,21 @@ def main():
     private_directory(args.socket.parent)
     if args.socket.exists() or args.socket.is_symlink():
         raise ValueError('Socket path exists; refusing to replace it')
+    gate_server = None
+    if args.gate_socket is not None:
+        if not args.gate_socket.is_absolute() or len(os.fsencode(args.gate_socket)) > 100:
+            raise ValueError('Use a short absolute gate socket path')
+        if not config.get('ingress_ownership'):
+            raise ValueError('Configure ingress_ownership before enabling the write gate')
+        private_directory(args.gate_socket.parent)
+        if args.gate_socket.exists() or args.gate_socket.is_symlink():
+            raise ValueError('Gate socket path exists; refusing to replace it')
+        gate_server = socketserver.ThreadingUnixStreamServer(
+            str(args.gate_socket), LegacyWriteGateHandler)
+        gate_server.daemon_threads = True
+        gate_server.ownership_root = config['ingress_ownership']
+        os.chmod(args.gate_socket, 0o600)
+        threading.Thread(target=gate_server.serve_forever, daemon=True).start()
     def interrupted(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupted)
@@ -243,6 +313,10 @@ def main():
             pass
         finally:
             args.socket.unlink(missing_ok=True)
+            if gate_server is not None:
+                gate_server.shutdown()
+                gate_server.server_close()
+                args.gate_socket.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

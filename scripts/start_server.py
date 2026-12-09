@@ -20,9 +20,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--show-token', action='store_true', help='Display the saved token for Windows setup')
     parser.add_argument('--port', type=int, default=8787)
+    parser.add_argument('--ownership-gate-socket', type=Path,
+                        help='Enable the private legacy-writer checkpoint gate')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('Port must be 1024-65535')
+    if args.ownership_gate_socket is not None and (
+            not args.ownership_gate_socket.is_absolute()
+            or len(os.fsencode(args.ownership_gate_socket)) > 100):
+        parser.error('Use a short absolute ownership gate socket path')
+    if args.ownership_gate_socket is not None:
+        try:
+            gate_info = args.ownership_gate_socket.lstat()
+        except FileNotFoundError:
+            raise RuntimeError('Ownership gate socket is unavailable; start the configured adapter first.') from None
+        if (not stat.S_ISSOCK(gate_info.st_mode) or gate_info.st_uid != os.getuid()
+                or gate_info.st_mode & 0o077):
+            raise RuntimeError('Ownership gate must be a private socket owned by this user.')
     os.umask(0o077)
     state = ROOT / '.runtime'
     state.mkdir(mode=0o700, exist_ok=True)
@@ -77,6 +91,9 @@ def main():
         raise RuntimeError('Port is occupied or unresponsive; no server was started.') from None
     else:
         if health.get('status') == 'ok' and 'addressed-mail' in health.get('features', []):
+            if (args.ownership_gate_socket is not None
+                    and 'legacy-write-gate' not in health.get('features', [])):
+                raise RuntimeError('A server without the requested ownership gate is already running.')
             print('Mailbridge is already running with the saved token.')
             return
         raise RuntimeError('An older server is running. Stop it in its original terminal and retry.')
@@ -84,8 +101,11 @@ def main():
     print(f'Starting Mailbridge on 127.0.0.1:{args.port}. Leave this terminal open; Ctrl+C stops it.', flush=True)
     print('For first Windows setup, run in another Linux terminal: bash start-mailbridge.sh --show-token', flush=True)
     os.set_inheritable(lock, True)
-    os.execve(str(ROOT / 'build/mailbridge'),
-              [str(ROOT / 'build/mailbridge'), str(ROOT / 'data'), str(args.port)],
+    command = [str(ROOT / 'build/mailbridge')]
+    if args.ownership_gate_socket is not None:
+        command += ['--legacy-write-gate', str(args.ownership_gate_socket)]
+    command += [str(ROOT / 'data'), str(args.port)]
+    os.execve(str(ROOT / 'build/mailbridge'), command,
               {**os.environ, 'MAILBRIDGE_TOKEN': token})
 
 
