@@ -69,10 +69,18 @@ use the same canonical mailbox store for IMAP, Mailbridge API and delivery.
 Backup restore, retention, arrival reconciliation and rollback must also pass.
 
 Once the endpoint is provisioned, run this read-only preflight from a computer
-on a network outside the server's LAN:
+on a network outside the server's LAN, such as a Windows laptop connected to a
+phone hotspot. Running it on the server or on the server's home Wi-Fi does not
+verify outside reachability.
 
 ```sh
 python3 scripts/check_mail_client_endpoint.py postoffice.hymecymeyseh.fun --json
+```
+
+In Windows PowerShell, from the repository directory:
+
+```powershell
+python .\scripts\check_mail_client_endpoint.py postoffice.hymecymeyseh.fun --json
 ```
 
 It checks globally routable DNS, hostname-verified IMAPS TLS, SMTP STARTTLS,
