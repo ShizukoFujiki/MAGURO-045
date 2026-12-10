@@ -31,6 +31,18 @@ hostname, then publish matching DNS. Run the read-only preflight below from
 outside the server LAN and complete iPhone acceptance with Tailscale disabled.
 Keep the working Tailscale pilot until those checks pass.
 
+## Current listener check — December 9, 2026
+
+A read-only socket check found SMTP submission on TCP 587 bound to the
+Tailscale address only. IMAPS on TCP 993 was bound to the Tailscale address
+and loopback. Neither service was observed listening on the server's physical
+network interface, so these listeners do not provide a no-Tailscale client
+path. This is a point-in-time observation, not proof of public reachability.
+Before changing bindings, identify the process that owns each listener and
+confirm the verified external-host/WireGuard route and firewall plan with
+DevOps. Keep the current pilot configuration until that work is approved and
+tested.
+
 ## Before configuring the iPhone
 
 Do not enter mailbox credentials until the owner-approved hostname has public
