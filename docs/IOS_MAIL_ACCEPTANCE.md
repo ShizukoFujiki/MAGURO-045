@@ -43,6 +43,23 @@ confirm the verified external-host/WireGuard route and firewall plan with
 DevOps. Keep the current pilot configuration until that work is approved and
 tested.
 
+## Relay handoff status — December 10, 2026
+
+Auroraixion's follow-up verification confirms the dedicated Dovecot IMAP and
+Postfix services are active, but the listener bindings remain Tailscale-only
+for TCP 993 and TCP 587; IMAPS also listens on loopback. No WireGuard interface
+is present on the server, and `postoffice.hymecymeyseh.fun` has no public A or
+AAAA record. No live settings were changed.
+
+DevOps is confirming the candidate relay host, router WAN/public IPv4 match,
+external reachability, and intended WireGuard peer and route. After that is
+verified, the proposed path is for the relay to forward only TCP 993 and 587
+through WireGuard to the server's tunnel address. The origin firewall should
+allow those ports from the relay only, while retaining the working Tailscale
+listeners. Preserve TLS to the mail hostname and use a dedicated submission
+listener that retains sender ownership and relay restrictions. These steps
+remain pending; they are not evidence of a configured or tested public path.
+
 ## Before configuring the iPhone
 
 Do not enter mailbox credentials until the owner-approved hostname has public
