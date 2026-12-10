@@ -79,13 +79,17 @@ static bool mailbox_authorization(const char *value, char auth[257]) {
 static void mailbox_route(int c, const char *method, const char *path, const char *auth) {
     if (strcmp(method, "GET")) { error_response(c, 405, "Read-only mailbox pilot\n"); return; }
     bool raw = false;
-    const char *page_prefix = "/v1/mailbox/messages?after=";
-    bool page = !strncmp(path, page_prefix, strlen(page_prefix)) && valid_id(path + strlen(page_prefix));
-    if (strcmp(path, "/v1/mailbox/messages") && !page) {
-        const char *prefix = "/v1/mailbox/messages/";
-        size_t n = strlen(prefix);
+    const char *messages_page = "/v1/mailbox/messages?after=";
+    const char *inbox_page = "/v1/mailbox/inbox?after=";
+    bool page = (!strncmp(path, messages_page, strlen(messages_page)) && valid_id(path + strlen(messages_page))) ||
+                (!strncmp(path, inbox_page, strlen(inbox_page)) && valid_id(path + strlen(inbox_page)));
+    bool listing = !strcmp(path, "/v1/mailbox/messages") || !strcmp(path, "/v1/mailbox/inbox") || page;
+    if (!listing) {
         char id[33];
-        if (strncmp(path, prefix, n) || strlen(path + n) != 36 || strcmp(path + n + 32, "/raw")) {
+        const char *prefix = !strncmp(path, "/v1/mailbox/messages/", 21) ? "/v1/mailbox/messages/" :
+                             !strncmp(path, "/v1/mailbox/inbox/", 18) ? "/v1/mailbox/inbox/" : NULL;
+        size_t n = prefix ? strlen(prefix) : 0;
+        if (!prefix || strlen(path + n) != 36 || strcmp(path + n + 32, "/raw")) {
             error_response(c, 404, "Not found\n"); return;
         }
         memcpy(id, path + n, 32); id[32] = 0;
@@ -111,7 +115,7 @@ static void mailbox_route(int c, const char *method, const char *path, const cha
         read_all(s, &code, 4) && read_all(s, &size, 4);
     if (!ok) { close(s); error_response(c, 502, "Mailbox adapter unavailable\n"); return; }
     code = ntohl(code); size = ntohl(size);
-    if ((code != 200 && code != 401 && code != 404 && code != 413 && code != 503) || size > MAILBOX_MAX) {
+    if ((code != 200 && code != 401 && code != 404 && code != 409 && code != 413 && code != 503) || size > MAILBOX_MAX) {
         close(s); error_response(c, 502, "Invalid mailbox adapter response\n"); return;
     }
     char *body = malloc(size ? size : 1);

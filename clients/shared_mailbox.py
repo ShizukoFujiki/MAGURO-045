@@ -84,8 +84,9 @@ class Client:
             raise ValueError('Mailbox response exceeds client size limit')
         return body if raw else json.loads(body)
 
-    def inbox(self):
-        path, account, messages, cursors, ids = '/v1/mailbox/messages', None, [], set(), set()
+    def inbox(self, *, imap=False):
+        root = '/v1/mailbox/inbox' if imap else '/v1/mailbox/messages'
+        path, account, messages, cursors, ids = root, None, [], set(), set()
         for _ in range(MAX_PAGES):
             page = self.get(path)
             if (not isinstance(page, dict) or not isinstance(page.get('account'), str)
@@ -100,6 +101,13 @@ class Client:
                         or not ID.fullmatch(item['id']) or item['id'] in ids
                         or any(not isinstance(item.get(k), str) for k in ('subject', 'from', 'to'))):
                     raise ValueError('Invalid or repeated mailbox message')
+                if imap:
+                    validity, uid = item.get('uidvalidity'), item.get('uid')
+                    if (item.get('folder') != 'INBOX' or type(validity) is not int
+                            or not 0 < validity <= 0xffffffff or type(uid) is not int
+                            or not 0 < uid <= 0xffffffff
+                            or item['id'] != f'{validity:08x}{uid:08x}' + ('0' * 16)):
+                        raise ValueError('Invalid IMAP message identity')
                 ids.add(item['id'])
                 messages.append(item)
             # The pre-pagination pilot has no next_cursor field.
@@ -110,13 +118,14 @@ class Client:
                     or (cursors and cursor <= max(cursors))):
                 raise ValueError('Invalid or repeated continuation cursor')
             cursors.add(cursor)
-            path = '/v1/mailbox/messages?after=' + cursor
+            path = root + '?after=' + cursor
         raise ValueError('Listing exceeds client page limit; no complete inbox was displayed')
 
-    def raw(self, delivery_id):
+    def raw(self, delivery_id, *, imap=False):
         if not ID.fullmatch(delivery_id):
-            raise ValueError('Use the full lowercase 32-hex delivery ID')
-        return self.get('/v1/mailbox/messages/' + delivery_id + '/raw', raw=True)
+            raise ValueError('Use the full lowercase 32-hex message ID')
+        root = '/v1/mailbox/inbox/' if imap else '/v1/mailbox/messages/'
+        return self.get(root + delivery_id + '/raw', raw=True)
 
 
 def display(raw):
@@ -179,25 +188,29 @@ def main():
     parser.add_argument('--url', required=True, help='Loopback pilot endpoint, optionally reached via SSH tunnel')
     parser.add_argument('--token-file', type=Path, help='Private account credential file; never a legacy shared token')
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('inbox')
-    commands.add_parser('read').add_argument('id')
+    inbox = commands.add_parser('inbox')
+    inbox.add_argument('--imap', action='store_true', help='show ordinary messages in the Dovecot INBOX')
+    read = commands.add_parser('read')
+    read.add_argument('id')
+    read.add_argument('--imap', action='store_true', help='read a message from the Dovecot INBOX')
     download = commands.add_parser('download')
     download.add_argument('id')
     download.add_argument('--output', type=Path, required=True)
+    download.add_argument('--imap', action='store_true', help='download a message from the Dovecot INBOX')
     args = parser.parse_args()
     try:
         client = Client(args.url, credential(args.token_file))
         if args.command == 'inbox':
-            account, messages = client.inbox()
+            account, messages = client.inbox(imap=args.imap)
             print('Mailbox: ' + safe(account))
             for item in messages:
                 print(item['id'] + '  ' + safe(item['from'][:512]).replace('\n', ' ') + '  ' +
                       safe(item['subject'][:512]).replace('\n', ' '))
             print(str(len(messages)) + ' messages visible in this listing.')
         elif args.command == 'read':
-            display(client.raw(args.id))
+            display(client.raw(args.id, imap=args.imap))
         else:
-            save_original(args.output, client.raw(args.id))
+            save_original(args.output, client.raw(args.id, imap=args.imap))
             print('Original MIME saved in the requested private file.')
         return 0
     except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, LookupError,

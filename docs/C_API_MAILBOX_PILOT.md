@@ -16,6 +16,15 @@ replace the running Mailbridge service or enable public account signup.
   single lowercase 32-hex `after` value; it cannot select another account.
 - `GET /v1/mailbox/messages/DELIVERY_ID/raw` returns the actual IMAP MIME
   message, including its delivery marker and original MIME suffix.
+- `GET /v1/mailbox/inbox` lists ordinary messages found by read-only IMAP
+  `UID SEARCH ALL` in the authenticated account's `INBOX`, including mail
+  delivered directly to Dovecot without a Mailbridge journal record. It reads
+  bounded headers only; `GET /v1/mailbox/inbox/IMAP_ID/raw` retrieves the
+  selected message and its original MIME attachments.
+- IMAP IDs encode the selected INBOX `UIDVALIDITY` and UID. They remain usable
+  while that UIDVALIDITY is unchanged, but can become stale after mailbox
+  recreation or message expunge. A stale UIDVALIDITY returns 409 and the client
+  must restart the listing. This route is separate from journal delivery IDs.
 - Delivery IDs survive folder moves. Folder, UIDVALIDITY and UID are fresh
   observations, not permanent message identifiers. Deleted messages disappear
   from the API even while their delivery receipts remain in the journal.
@@ -102,11 +111,13 @@ mailbox snapshot. Concurrent insertions before the cursor may appear only after
 restarting the listing. There is no cursor expiry or persistent listing session.
 SQLite scan/query planning is not given a hard work budget in this pilot.
 
-Writes, flag updates, general IMAP message discovery, migration of live mail,
+Writes, flag updates, folder discovery beyond INBOX, migration of live mail,
 credential provisioning/rotation, concurrent service operation, rate limiting,
-public HTTPS and external-client acceptance remain future work. Duplicate
-markers require operator investigation. No live deployment, SMTP cutover,
-Worker change or additional polling is part of this change.
+public HTTPS and external-client
+acceptance remain future work. INBOX discovery is capped at 1,000 UIDs and 20
+messages per page; responses are not a frozen mailbox snapshot. Duplicate markers
+require operator investigation. No live deployment, SMTP cutover, Worker change
+or additional polling is part of this change.
 
 The separate optional [legacy API ownership gate](LEGACY_API_OWNERSHIP_GATE.md)
 allows the old C API to cooperate with the shared ingress ownership checkpoint
