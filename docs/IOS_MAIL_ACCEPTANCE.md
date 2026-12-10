@@ -1,6 +1,47 @@
 # iOS Mail acceptance
 
-Status: the checklist is prepared; public client readiness is not established.
+Status: the one-mailbox Apple Mail pilot works over Tailscale. Public client
+readiness is not established.
+
+## Verified private pilot and public-access status — December 2, 2026
+
+Auroraixion reports the selected iPhone mailbox signed in over IMAPS on port
+993 and sent through authenticated SMTP submission on port 587 while connected
+to Tailscale. A controlled AOL message, including attachments, arrived in the
+iPhone Inbox; pilot outbound mail reached AOL. Reconnecting Tailscale recovered
+one transient DNS error. This verifies the private pilot path only.
+
+New mail for the pilot address is routed to Dovecot. Historical mail remains in
+the legacy store, and other recipients retain their existing routes. The pilot
+does not establish a complete historical import or a publicly reachable service.
+
+DevOps's later December 2 network check supersedes the earlier global-IPv6
+observation: the Linksys showed private IPv6 on WAN and LAN, while Ubuntu
+selected a private source address and its public IPv6 addresses were deprecated.
+Direct inbound IPv6 on the current connection is therefore not established.
+No public relay, DNS, router firewall, or mail-service change has been made.
+
+The current candidate is an always-on computer on a separate internet
+connection, after its public reachability and router access are verified, with a
+WireGuard tunnel back to `hymecymeyseh`. That topology has not yet been set up or
+tested. Before public cellular testing, confirm the tunnel and narrowly scoped
+routing for IMAPS 993 and SMTP submission 587, review host and router firewall
+rules, verify listener bindings and the trusted certificate for the mail
+hostname, then publish matching DNS. Run the read-only preflight below from
+outside the server LAN and complete iPhone acceptance with Tailscale disabled.
+Keep the working Tailscale pilot until those checks pass.
+
+## Current listener check — December 9, 2026
+
+A read-only socket check found SMTP submission on TCP 587 bound to the
+Tailscale address only. IMAPS on TCP 993 was bound to the Tailscale address
+and loopback. Neither service was observed listening on the server's physical
+network interface, so these listeners do not provide a no-Tailscale client
+path. This is a point-in-time observation, not proof of public reachability.
+Before changing bindings, identify the process that owns each listener and
+confirm the verified external-host/WireGuard route and firewall plan with
+DevOps. Keep the current pilot configuration until that work is approved and
+tested.
 
 ## Before configuring the iPhone
 
