@@ -179,12 +179,22 @@ quit
 
 Numbers refer to the **last listing in this interactive session**, including sent
 or all listings. Full IDs also work. Downloads refuse to overwrite existing files.
-`all` shows every message, including older messages without addresses. Subjects and
-message bodies are displayed as text; terminal control characters are neutralized.
-One attachment per message is supported. A send creates the message and then uploads
-its attachment; if the upload fails, the error includes the ID and an `attach`
-command to retry. Do not resend the entire message blindly. The filename displayed
-in the inbox is the original label; replacing the attachment does not change it.
+`all` shows every message, including older messages without addresses, and requires
+administrator privileges (`sudo` on Ubuntu; an elevated terminal on Windows).
+Subjects and message bodies are displayed as text; terminal control characters
+are neutralized. In the interactive shell, exit first, then run `sudo mailbridge all`
+on Ubuntu or start PowerShell as Administrator before running `mailbridge all`.
+Sending a composed message supports one attachment. Received messages can contain
+up to 16 attachments; `read` lists their names and sizes. Download the first by
+default, or select another using `--attachment` with its 1-based number:
+
+```sh
+mailbridge download MESSAGE_ID /home/YOUR_USERNAME/Downloads/second.png --attachment 2
+```
+
+A send creates the message and then uploads its attachment; if the upload fails,
+the error includes the ID and an `attach` command to retry. Do not resend the
+entire message blindly. The filename displayed in the inbox is the original label.
 
 ## 5. Agent/server client
 

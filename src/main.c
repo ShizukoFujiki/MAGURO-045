@@ -21,6 +21,7 @@
 
 #define HEADER_MAX 8192
 #define BODY_MAX (16 * 1024 * 1024)
+#define ATTACHMENT_COUNT_MAX 16
 static int store = -1;
 static const char *token;
 static const char *mailbox_socket;
@@ -127,7 +128,11 @@ static void mailbox_route(int c, const char *method, const char *path, const cha
     free(body);
 }
 /* Header values are restricted to JSON-safe ASCII. Clients percent-encode titles. */
-struct envelope { char from[255], to[255], subject[2048], reply[33], filename[768], source_key[65]; bool present[5], source_key_present; };
+struct envelope {
+    char from[255], to[255], subject[2048], reply[33], filename[768], source_key[65];
+    bool present[5], source_key_present, attachment_count_present;
+    size_t attachment_count;
+};
 static bool address(const char *s) {
     const char *at = strchr(s, '@');
     if (!at || at == s || !at[1] || strchr(at + 1, '@')) return false;
@@ -177,7 +182,8 @@ static bool encoded_filename(const char *s) {
     for (size_t i = 0; s[i]; i++) {
         unsigned char c = (unsigned char)s[i];
         if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') continue;
-        if (c == '%' && isxdigit((unsigned char)s[i+1]) && isxdigit((unsigned char)s[i+2])) { i += 2; continue; }
+        if (c == '%' && s[i+1] && s[i+2] &&
+            isxdigit((unsigned char)s[i+1]) && isxdigit((unsigned char)s[i+2])) { i += 2; continue; }
         return false;
     }
     return true;
@@ -238,6 +244,106 @@ static bool save(int dir, const char *name, const void *body, size_t n) {
     if (ok) ok = renameat(dir, ".pending", dir, name) == 0 && fsync(dir) == 0;
     if (!ok) unlinkat(dir, ".pending", 0);
     return ok;
+}
+static bool attachment_path(const char *suffix, size_t *index) {
+    static const char prefix[] = "/attachments/";
+    if (strncmp(suffix, prefix, sizeof prefix - 1)) return false;
+    const char *p = suffix + sizeof prefix - 1;
+    if (!*p || (*p == '0' && p[1])) return false;
+    size_t value = 0;
+    for (; *p; p++) {
+        if (*p < '0' || *p > '9') return false;
+        value = value * 10 + (size_t)(*p - '0');
+        if (value >= ATTACHMENT_COUNT_MAX) return false;
+    }
+    *index = value;
+    return true;
+}
+static void attachment_file_name(size_t index, char *name, size_t size) {
+    if (index == 0) snprintf(name, size, "attachment");
+    else snprintf(name, size, "attachment-%zu", index);
+}
+static void attachment_label_name(size_t index, char *name, size_t size) {
+    snprintf(name, size, "attachment-label-%zu", index);
+}
+static bool read_attachment_count(int dir, size_t *count, bool *explicit_count) {
+    int f = openat(dir, "attachment-count", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0) {
+        if (errno != ENOENT) return false;
+        struct stat st;
+        *count = fstatat(dir, "attachment", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) ? 1 : 0;
+        *explicit_count = false;
+        return true;
+    }
+    char value[4];
+    ssize_t n = read(f, value, sizeof value);
+    int saved_errno = errno;
+    close(f);
+    errno = saved_errno;
+    if (n < 1 || n > 2) return false;
+    size_t parsed = 0;
+    for (ssize_t i = 0; i < n; i++) {
+        if (value[i] < '0' || value[i] > '9') return false;
+        parsed = parsed * 10 + (size_t)(value[i] - '0');
+    }
+    if (parsed > ATTACHMENT_COUNT_MAX) return false;
+    *count = parsed;
+    *explicit_count = true;
+    return true;
+}
+static bool parse_attachment_count(const char *value, size_t *count) {
+    if (!*value || (*value == '0' && value[1])) return false;
+    size_t parsed = 0;
+    for (const char *p = value; *p; p++) {
+        if (*p < '0' || *p > '9') return false;
+        parsed = parsed * 10 + (size_t)(*p - '0');
+        if (parsed > ATTACHMENT_COUNT_MAX) return false;
+    }
+    *count = parsed;
+    return true;
+}
+static size_t read_attachment_label(int dir, size_t index, char *label, size_t size) {
+    char name[48];
+    attachment_label_name(index, name, sizeof name);
+    int f = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0) return 0;
+    ssize_t n = read(f, label, size - 1);
+    close(f);
+    if (n <= 0 || (size_t)n >= size) return 0;
+    label[n] = 0;
+    if (!encoded_filename(label)) { label[0] = 0; return 0; }
+    return (size_t)n;
+}
+static void list_attachments(int client, int dir) {
+    size_t count = 0;
+    bool explicit_count = false;
+    if (!read_attachment_count(dir, &count, &explicit_count)) {
+        error_response(client, 500, "Attachment metadata is invalid\n"); return;
+    }
+    (void)explicit_count;
+    char json[ATTACHMENT_COUNT_MAX * 900 + 32];
+    size_t used = 0;
+    int n = snprintf(json, sizeof json, "{\"attachments\":[");
+    if (n < 0 || (size_t)n >= sizeof json) { error_response(client, 500, "Attachment metadata error\n"); return; }
+    used = (size_t)n;
+    for (size_t i = 0; i < count; i++) {
+        char file_name[48], label[768] = "";
+        struct stat st;
+        attachment_file_name(i, file_name, sizeof file_name);
+        bool available = fstatat(dir, file_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+                         st.st_size >= 0 && st.st_size <= BODY_MAX;
+        (void)read_attachment_label(dir, i, label, sizeof label);
+        n = snprintf(json + used, sizeof json - used,
+                     "%s{\"index\":%zu,\"filename\":\"%s\",\"size\":%lld,\"available\":%s}",
+                     i ? "," : "", i, label, available ? (long long)st.st_size : 0LL,
+                     available ? "true" : "false");
+        if (n < 0 || (size_t)n >= sizeof json - used) { error_response(client, 500, "Attachment metadata error\n"); return; }
+        used += (size_t)n;
+    }
+    n = snprintf(json + used, sizeof json - used, "]}");
+    if (n < 0 || (size_t)n >= sizeof json - used) { error_response(client, 500, "Attachment metadata error\n"); return; }
+    used += (size_t)n;
+    respond(client, 200, "application/json", json, used);
 }
 static void fetch(int client, int dir, const char *name) {
     int f = openat(dir, name, O_RDONLY | O_NOFOLLOW);
@@ -421,7 +527,14 @@ static void route(int c, const char *method, const char *path, const char *body,
     if (!strcmp(path, "/v1/messages")) {
         if (!strcmp(method, "GET")) { list_messages(c); return; }
         if (strcmp(method, "POST")) { error_response(c, 405, "Method not allowed\n"); return; }
-        bool addressed = env->present[0] || env->present[1] || env->present[2] || env->present[3] || env->present[4];
+        size_t attachment_count = env->attachment_count_present ? env->attachment_count :
+                                  (env->filename[0] ? 1 : 0);
+        if (attachment_count > ATTACHMENT_COUNT_MAX || (!attachment_count && env->filename[0]) ||
+            (env->present[4] && !encoded_filename(env->filename))) {
+            error_response(c, 400, "Invalid attachment count or filename\n"); return;
+        }
+        bool addressed = env->present[0] || env->present[1] || env->present[2] || env->present[3] || env->present[4] ||
+                         env->attachment_count_present;
         if (addressed && (!address(env->from) || !address(env->to) ||
             (env->reply[0] && !valid_id(env->reply)))) {
             error_response(c, 400, "Valid From and To addresses and reply ID required\n"); return;
@@ -454,15 +567,22 @@ static void route(int c, const char *method, const char *path, const char *body,
         int metadata_n;
         if (env->source_key_present)
             metadata_n = snprintf(metadata, sizeof metadata,
-                "{\"from\":\"%s\",\"to\":\"%s\",\"subject\":\"%s\",\"reply_to\":\"%s\",\"created\":%lld,\"filename\":\"%s\",\"source_key\":\"%s\"}",
-                env->from, env->to, env->subject, env->reply, (long long)time(NULL), env->filename, env->source_key);
+                "{\"from\":\"%s\",\"to\":\"%s\",\"subject\":\"%s\",\"reply_to\":\"%s\",\"created\":%lld,\"filename\":\"%s\",\"attachment_count\":%zu,\"source_key\":\"%s\"}",
+                env->from, env->to, env->subject, env->reply, (long long)time(NULL), env->filename, attachment_count, env->source_key);
         else
             metadata_n = snprintf(metadata, sizeof metadata,
-                "{\"from\":\"%s\",\"to\":\"%s\",\"subject\":\"%s\",\"reply_to\":\"%s\",\"created\":%lld,\"filename\":\"%s\"}",
-                env->from, env->to, env->subject, env->reply, (long long)time(NULL), env->filename);
+                "{\"from\":\"%s\",\"to\":\"%s\",\"subject\":\"%s\",\"reply_to\":\"%s\",\"created\":%lld,\"filename\":\"%s\",\"attachment_count\":%zu}",
+                env->from, env->to, env->subject, env->reply, (long long)time(NULL), env->filename, attachment_count);
+        char count_text[4];
+        int count_n = snprintf(count_text, sizeof count_text, "%zu", attachment_count);
         bool ok = m >= 0 && metadata_n > 0 && (size_t)metadata_n < sizeof metadata &&
             save(m, "metadata", metadata, (size_t)metadata_n) &&
+            count_n > 0 && (size_t)count_n < sizeof count_text &&
+            save(m, "attachment-count", count_text, (size_t)count_n) &&
             save(m, "body", body, n) && fsync(store) == 0;
+        if (ok && env->filename[0]) {
+            ok = save(m, "attachment-label-0", env->filename, strlen(env->filename));
+        }
         if (m >= 0) close(m);
         if (!ok) { error_response(c, 500, "Store failed\n"); return; }
         char out[64]; int k = snprintf(out, sizeof out, "{\"id\":\"%s\"}", id);
@@ -473,16 +593,29 @@ static void route(int c, const char *method, const char *path, const char *body,
     const char *tail = path + strlen(prefix);
     if (strlen(tail) < 32) { error_response(c, 404, "Not found\n"); return; }
     char id[33]; memcpy(id, tail, 32); id[32] = 0;
-    bool attachment = !strcmp(tail + 32, "/attachment");
+    const char *suffix = tail + 32;
+    bool legacy_attachment = !strcmp(suffix, "/attachment");
+    size_t attachment_index = 0;
+    bool indexed_attachment = attachment_path(suffix, &attachment_index);
+    bool attachment = legacy_attachment || indexed_attachment;
+    bool attachment_list = !strcmp(suffix, "/attachments");
     bool metadata = !strcmp(tail + 32, "/metadata");
     bool deliver = !strcmp(tail + 32, "/deliver");
     bool delivery_status = !strcmp(tail + 32, "/delivery-status");
-    if (!valid_id(id) || (tail[32] && !attachment && !metadata && !deliver && !delivery_status)) { error_response(c, 404, "Not found\n"); return; }
+    if (!valid_id(id) || (tail[32] && !attachment && !attachment_list && !metadata && !deliver && !delivery_status)) {
+        error_response(c, 404, "Not found\n"); return;
+    }
     int m = open_message(id);
     struct stat st;
     if (m < 0 || fstatat(m, "body", &st, AT_SYMLINK_NOFOLLOW)) {
         if (m >= 0) close(m);
         error_response(c, 404, "Not found\n"); return;
+    }
+    if (attachment_list) {
+        if (strcmp(method, "GET")) { close(m); error_response(c, 405, "Method not allowed\n"); return; }
+        list_attachments(c, m);
+        close(m);
+        return;
     }
     if (!strcmp(tail + 32, "/deliver")) {
         if (strcmp(method, "POST")) { close(m); error_response(c, 405, "Method not allowed\n"); return; }
@@ -491,6 +624,15 @@ static void route(int c, const char *method, const char *path, const char *body,
             (env->present[4] && !encoded_filename(env->filename)) ||
             (env->present[2] && strchr(env->subject, '\r'))) {
             close(m); error_response(c, 400, "Valid sender and recipient required; empty body expected\n"); return;
+        }
+        size_t attachment_count = 0;
+        bool explicit_attachment_count = false;
+        if (!read_attachment_count(m, &attachment_count, &explicit_attachment_count)) {
+            close(m); error_response(c, 500, "Attachment metadata is invalid\n"); return;
+        }
+        (void)explicit_attachment_count;
+        if (attachment_count > 1) {
+            close(m); error_response(c, 422, "Postfix delivery currently supports one attachment per message\n"); return;
         }
         struct stat attachment_st;
         bool has_attachment = fstatat(m, "attachment", &attachment_st, AT_SYMLINK_NOFOLLOW) == 0;
@@ -563,11 +705,35 @@ static void route(int c, const char *method, const char *path, const char *body,
         else error_response(c, 500, "Status error\n");
         return;
     }
-    if (!strcmp(method, "GET")) fetch(c, m, attachment ? "attachment" : metadata ? "metadata" : "body");
-    else if (attachment && !strcmp(method, "PUT")) {
-        if (save(m, "attachment", body, n)) respond(c, 204, "application/octet-stream", "", 0);
-        else error_response(c, 500, "Store failed\n");
-    } else error_response(c, 405, "Method not allowed\n");
+    if (attachment) {
+        size_t count = 0;
+        bool explicit_count = false;
+        if (!read_attachment_count(m, &count, &explicit_count)) {
+            close(m); error_response(c, 500, "Attachment metadata is invalid\n"); return;
+        }
+        if (strcmp(method, "GET") && strcmp(method, "PUT")) {
+            close(m); error_response(c, 405, "Method not allowed\n"); return;
+        }
+        if ((explicit_count && attachment_index >= count) || (!explicit_count && attachment_index > 0)) {
+            close(m); error_response(c, 404, "Not found\n"); return;
+        }
+        char file_name[48];
+        attachment_file_name(attachment_index, file_name, sizeof file_name);
+        if (!strcmp(method, "GET")) fetch(c, m, file_name);
+        else if (env->present[4] && !encoded_filename(env->filename)) {
+            error_response(c, 400, "Invalid attachment filename\n");
+        } else {
+            char label_name[48];
+            bool label_ok = true;
+            if (env->present[4]) {
+                attachment_label_name(attachment_index, label_name, sizeof label_name);
+                label_ok = save(m, label_name, env->filename, strlen(env->filename));
+            }
+            if (label_ok && save(m, file_name, body, n)) respond(c, 204, "application/octet-stream", "", 0);
+            else error_response(c, 500, "Store failed\n");
+        }
+    } else if (!strcmp(method, "GET")) fetch(c, m, metadata ? "metadata" : "body");
+    else error_response(c, 405, "Method not allowed\n");
     close(m);
 }
 static void handle(int c) {
@@ -619,6 +785,12 @@ static void handle(int c) {
                 error_response(c, 400, "Invalid source key\n"); return;
             }
             memcpy(env.source_key, value, 64); env.source_key[64] = 0; env.source_key_present = true;
+        }
+        if (!strcasecmp(line, "X-Mailbridge-Attachment-Count")) {
+            if (env.attachment_count_present || !parse_attachment_count(value, &env.attachment_count)) {
+                error_response(c, 400, "Invalid or duplicate attachment count\n"); return;
+            }
+            env.attachment_count_present = true;
         }
         if (!strcasecmp(line, "Authorization")) {
             if (seen_auth) { error_response(c, 400, "Duplicate authorization\n"); return; }

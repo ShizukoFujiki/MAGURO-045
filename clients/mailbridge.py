@@ -98,6 +98,23 @@ class Client:
                 raise
             return dict(from_legacy=True, subject='', created=0, filename='', reply_to='', **{'from': '', 'to': ''})
 
+    def attachments(self, mid):
+        try:
+            result = json.loads(self.request('GET', f'messages/{mid}/attachments'))
+        except RuntimeError as exc:
+            if str(exc).startswith('HTTP 404:'):
+                return None
+            raise
+        items = result.get('attachments') if isinstance(result, dict) else None
+        if not isinstance(items, list):
+            raise RuntimeError('Mailbridge returned invalid attachment metadata')
+        for item in items:
+            if (not isinstance(item, dict) or not isinstance(item.get('index'), int) or
+                    not 0 <= item['index'] < 16 or not isinstance(item.get('filename'), str) or
+                    not isinstance(item.get('size'), int) or not isinstance(item.get('available'), bool)):
+                raise RuntimeError('Mailbridge returned invalid attachment metadata')
+        return items
+
     def listing(self, folder, query=None):
         rows = []
         for mid in json.loads(self.request('GET', 'messages')):
@@ -118,7 +135,8 @@ class Client:
         for i, row in enumerate(rows, 1):
             date = datetime.fromtimestamp(row['created'], timezone.utc).strftime('%Y-%m-%d %H:%M') if row['created'] else 'legacy'
             subject = urllib.parse.unquote(row['subject']) or '(no subject)'
-            marker = ' [file]' if row.get('filename') else ''
+            count = row.get('attachment_count', 1 if row.get('filename') else 0)
+            marker = f' [{count} files]' if count > 1 else (' [file]' if row.get('filename') else '')
             print(safe(f"{i:3}  {date}  {row['from']} -> {row['to']}  {subject}{marker}"))
             print('     ' + row['id'])
         if not rows:
@@ -138,8 +156,20 @@ class Client:
         mid = self.resolve(ref)
         meta = self.metadata(mid)
         print(safe(f"From: {meta['from']}\nTo: {meta['to']}\nSubject: {urllib.parse.unquote(meta['subject'])}\nID: {mid}"))
-        if meta.get('filename'):
-            print('Attachment: ' + safe(urllib.parse.unquote(meta['filename'])))
+        attachments = self.attachments(mid)
+        if attachments is None:
+            if meta.get('filename'):
+                print('Attachment: ' + safe(urllib.parse.unquote(meta['filename'])))
+        elif attachments:
+            for item in attachments:
+                index = item.get('index')
+                filename = item.get('filename') or (meta.get('filename', '') if index == 0 else '')
+                label = safe(urllib.parse.unquote(filename) or f'attachment {index + 1}')
+                state = f" ({item.get('size', 0)} bytes)" if item.get('available') else ' (bytes unavailable)'
+                print(f'Attachment {index + 1}: {label}{state}')
+        elif meta.get('filename'):
+            print('Attachment metadata is present, but the attachment bytes are not stored: ' +
+                  safe(urllib.parse.unquote(meta['filename'])))
         body = self.request('GET', 'messages/' + mid).decode('utf-8', errors='replace')
         print('\n' + safe(body))
         self.links = message_links(body)
@@ -247,9 +277,17 @@ class Client:
         to = meta['to'] if meta['from'] == self.address else meta['from']
         return self.send(to, subject, body, filename, mid, internet)
 
-    def download(self, ref, output):
+    def download(self, ref, output, attachment_number=1):
+        if attachment_number < 1 or attachment_number > 16:
+            raise ValueError('Attachment number must be between 1 and 16')
         mid = self.resolve(ref)
-        data = self.request('GET', f'messages/{mid}/attachment')
+        try:
+            data = self.request('GET', f'messages/{mid}/attachments/{attachment_number - 1}')
+        except RuntimeError as exc:
+            if attachment_number != 1 or not str(exc).startswith('HTTP 404:'):
+                raise
+            # Preserve compatibility with older servers that expose only /attachment.
+            data = self.request('GET', f'messages/{mid}/attachment')
         # Never overwrite files or use sender-controlled filenames as paths.
         path = Path(output).expanduser()
         with path.open('xb') as target:
@@ -294,6 +332,7 @@ def parser():
     reply.add_argument('--body', required=True); reply.add_argument('--file')
     reply.add_argument('--internet', action='store_true', help='also submit through the server Postfix queue')
     download = sub.add_parser('download'); download.add_argument('message'); download.add_argument('output')
+    download.add_argument('--attachment', type=int, default=1, help='1-based attachment number (default: 1)')
     attach = sub.add_parser('attach'); attach.add_argument('message'); attach.add_argument('file')
     delivery = sub.add_parser('delivery-status'); delivery.add_argument('message')
     submit = sub.add_parser('deliver'); submit.add_argument('message')
@@ -321,7 +360,7 @@ def execute(client, args):
     elif cmd == 'reply':
         client.reply(args.message, args.body, args.file, internet=args.internet)
     elif cmd == 'download':
-        client.download(args.message, args.output)
+        client.download(args.message, args.output, args.attachment)
     elif cmd == 'attach':
         client.attach(args.message, args.file)
     else:

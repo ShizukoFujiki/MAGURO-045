@@ -61,19 +61,25 @@ Back up the directory while the service is stopped. Storage is not encrypted.
 | GET | `/v1/messages` | JSON array of IDs, unordered |
 | GET | `/v1/messages/{id}` | Original message bytes |
 | GET | `/v1/messages/{id}/metadata` | JSON metadata bytes (404 for legacy messages) |
-| PUT | `/v1/messages/{id}/attachment` | Store or replace one attachment; return 204 |
-| GET | `/v1/messages/{id}/attachment` | Original attachment bytes |
+| GET | `/v1/messages/{id}/attachments` | Attachment indexes, encoded filenames, sizes, and availability |
+| PUT | `/v1/messages/{id}/attachments/{index}` | Store or replace attachment 0–15; return 204 |
+| GET | `/v1/messages/{id}/attachments/{index}` | Original attachment bytes for index 0–15 |
+| PUT/GET | `/v1/messages/{id}/attachment` | Legacy alias for attachment index 0 |
 | POST | `/v1/messages/{id}/deliver` | Submit message and optional attachment to local Postfix; return 202 |
 | GET | `/v1/messages/{id}/delivery-status` | `not_submitted`, `attempted`, or `queued` |
 
 IDs are 32 random hexadecimal characters. Treat message bodies as UTF-8 text by
 convention; the server preserves bytes and returns `application/octet-stream`.
-Attachments are also raw bytes, not multipart forms or base64. The terminal client records the original filename as a metadata label. Clients
-choose the output filename when downloading.
+Attachments are raw bytes, not multipart forms or base64. A message can contain
+up to 16 attachments, each up to 16 MiB. Uploaders send the attachment count with
+the create request and the encoded filename with each indexed upload. Index 0 is
+also exposed through the legacy `/attachment` path so existing clients continue
+to download the first file. Clients choose the output filename when downloading.
 
 Requests use HTTP/1.1 and close after each response. POST and PUT require
 Content-Length. Maximum body/attachment size is 16 MiB and maximum headers are
-8 KiB. Chunked transfer and Expect headers are unsupported. When using curl for
+8 KiB. Chunked transfer and Expect headers are unsupported. Postfix submission
+currently supports at most one attachment per message. When using curl for
 large files, disable its automatic Expect header with `-H 'Expect:'`.
 
 ```sh
