@@ -143,10 +143,18 @@ quit
 
 Create the output directory first and replace YOUR_USERNAME with your login.
 Downloads refuse to overwrite an existing file. One attachment per message is
-supported. Search does not open downloaded files or execute their contents.
+supported when composing or sending. Received messages can contain up to 16
+attachments; `read` lists them and `download` selects one by its 1-based number:
+
+```sh
+mailbridge download MESSAGE_ID /home/YOUR_USERNAME/Downloads/second.png --attachment 2
+```
+
+The first attachment is the default. Search does not open downloaded files or
+execute their contents.
 If an attachment upload fails, use the reported message ID with `attach` to retry
 instead of creating a duplicate message. Deletion, folders, read/unread flags,
-and multiple attachments are not implemented.
+and composing a message with multiple attachments are not implemented.
 
 Noninteractive equivalents:
 
