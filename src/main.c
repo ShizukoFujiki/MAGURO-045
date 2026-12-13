@@ -551,6 +551,26 @@ static void route(int c, const char *method, const char *path, const char *body,
             int found = find_source_key(env->source_key, existing);
             if (found < 0) { error_response(c, 500, "Could not check import key\n"); return; }
             if (found) {
+                if (env->attachment_count_present) {
+                    int prior = open_message(existing);
+                    size_t prior_count = 0;
+                    bool prior_explicit = false;
+                    bool reconciled = prior >= 0 && read_attachment_count(prior, &prior_count, &prior_explicit);
+                    if (reconciled && prior_explicit && prior_count != attachment_count) {
+                        close(prior); error_response(c, 409, "Import attachment count does not match stored message\n"); return;
+                    }
+                    if (reconciled && !prior_explicit) {
+                        char count_text[4];
+                        int count_n = snprintf(count_text, sizeof count_text, "%zu", attachment_count);
+                        reconciled = count_n > 0 && (size_t)count_n < sizeof count_text;
+                        if (reconciled && env->filename[0])
+                            reconciled = save(prior, "attachment-label-0", env->filename, strlen(env->filename));
+                        if (reconciled)
+                            reconciled = save(prior, "attachment-count", count_text, (size_t)count_n);
+                    }
+                    if (prior >= 0) close(prior);
+                    if (!reconciled) { error_response(c, 500, "Could not reconcile imported attachment metadata\n"); return; }
+                }
                 char out[64]; int k = snprintf(out, sizeof out, "{\"id\":\"%s\"}", existing);
                 respond(c, 200, "application/json", out, (size_t)k); return;
             }
