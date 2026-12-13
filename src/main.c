@@ -734,7 +734,10 @@ static void route(int c, const char *method, const char *path, const char *body,
         if (strcmp(method, "GET") && strcmp(method, "PUT")) {
             close(m); error_response(c, 405, "Method not allowed\n"); return;
         }
-        if ((explicit_count && attachment_index >= count) || (!explicit_count && attachment_index > 0)) {
+        bool legacy_first_upload = legacy_attachment && !strcmp(method, "PUT") &&
+                                   explicit_count && count == 0;
+        if ((explicit_count && attachment_index >= count && !legacy_first_upload) ||
+            (!explicit_count && attachment_index > 0)) {
             close(m); error_response(c, 404, "Not found\n"); return;
         }
         char file_name[48];
@@ -749,7 +752,9 @@ static void route(int c, const char *method, const char *path, const char *body,
                 attachment_label_name(attachment_index, label_name, sizeof label_name);
                 label_ok = save(m, label_name, env->filename, strlen(env->filename));
             }
-            if (label_ok && save(m, file_name, body, n)) respond(c, 204, "application/octet-stream", "", 0);
+            bool stored = label_ok && save(m, file_name, body, n);
+            if (stored && legacy_first_upload) stored = save(m, "attachment-count", "1", 1);
+            if (stored) respond(c, 204, "application/octet-stream", "", 0);
             else error_response(c, 500, "Store failed\n");
         }
     } else if (!strcmp(method, "GET")) fetch(c, m, metadata ? "metadata" : "body");
