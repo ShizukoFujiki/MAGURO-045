@@ -79,6 +79,29 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
         binary = bytes(range(256)) * 4096
         assert request('PUT', path + '/attachment', binary)[0] == 204
         assert request('GET', path + '/attachment') == (200, binary)
+        legacy_attachments = json.loads(request('GET', path + '/attachments')[1])['attachments']
+        assert len(legacy_attachments) == 1 and legacy_attachments[0]['available']
+
+        indexed_headers = {
+            'X-Mailbridge-From': 'sender@example.net',
+            'X-Mailbridge-To': 'recipient@example.net',
+            'X-Mailbridge-Attachment-Count': '2',
+            'X-Mailbridge-Filename': 'first.png',
+        }
+        status, result = request('POST', '/v1/messages', b'Indexed attachments', extra=indexed_headers)
+        assert status == 201
+        indexed_id = json.loads(result)['id']
+        indexed_path = '/v1/messages/' + indexed_id
+        first_file, second_file = b'first image', b'second image'
+        assert request('PUT', indexed_path + '/attachments/0', first_file,
+                       extra={'X-Mailbridge-Filename': 'first.png'})[0] == 204
+        assert request('PUT', indexed_path + '/attachments/1', second_file,
+                       extra={'X-Mailbridge-Filename': 'second.png'})[0] == 204
+        indexed_list = json.loads(request('GET', indexed_path + '/attachments')[1])['attachments']
+        assert [item['filename'] for item in indexed_list] == ['first.png', 'second.png']
+        assert all(item['available'] for item in indexed_list)
+        assert request('GET', indexed_path + '/attachments/0') == (200, first_file)
+        assert request('GET', indexed_path + '/attachments/1') == (200, second_file)
         assert request('GET', '/v1/messages/../../etc/passwd')[0] == 404
         assert request('DELETE', path)[0] == 405
         assert request('GET', '/v1/messages/' + '0' * 32)[0] == 404

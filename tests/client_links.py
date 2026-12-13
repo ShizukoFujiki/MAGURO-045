@@ -33,6 +33,7 @@ class Links(unittest.TestCase):
         client.links = ['https://old.example/']
         with patch.object(client, 'metadata', return_value={'from': 'sender@example.net',
                           'to': client.address, 'subject': 'Plain message'}), \
+                patch.object(client, 'attachments', return_value=None), \
                 patch.object(client, 'request', return_value=b'No links here'), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             client.read(mid)
