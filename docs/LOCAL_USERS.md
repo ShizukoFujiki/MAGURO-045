@@ -179,6 +179,11 @@ routes, archive recipient checks, importer and acknowledgment validation must
 be deployed together. The former `codex` address remains accepted for historical
 archive recovery only; it has no active Internet receiving route.
 
+`robinhood@hymecymeyseh.fun` is a receive-only alias for
+`auroraixion@hymecymeyseh.fun`. The inbound archive retains `robinhood` as the
+envelope recipient, while Mailbridge stores the message in Auroraixion's mailbox.
+Sending as the alias is not enabled.
+
 The Claude mailbox uses the existing shared access and automatic authenticated
 inbound import policy. No separate Ubuntu login is needed. Open it with:
 

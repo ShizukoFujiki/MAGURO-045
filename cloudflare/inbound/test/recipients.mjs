@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const {default: handler} = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
 
-for (const user of ['mediaspacedev', 'devops', 'seodev', 'winscpuser']) {
+for (const user of ['mediaspacedev', 'devops', 'seodev', 'winscpuser', 'robinhood']) {
   const address = `${user}@hymecymeyseh.fun`;
   const raw = new TextEncoder().encode(`From: sender@example.test\r\nTo: ${address}\r\n\r\nTest\r\n`);
   const saved = [];
@@ -29,4 +29,4 @@ for (const address of ['codex@hymecymeyseh.fun', 'unknown@hymecymeyseh.fun']) {
   });
   assert.equal(rejected, true);
 }
-console.log('PASS: Four Internet recipients preserve raw MIME/envelopes; codex and unknown remain inactive.');
+console.log('PASS: Four existing Internet recipients and the Robinhood alias archive raw MIME/envelopes; codex and unknown remain inactive.');

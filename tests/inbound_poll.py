@@ -169,6 +169,13 @@ class Screening(unittest.TestCase):
         self.assertEqual(self.check(script_only), 'eligible')
 
 class HoldReasons(unittest.TestCase):
+    def test_robinhood_alias_imports_to_auroraixion_mailbox(self):
+        alias = 'robinhood@hymecymeyseh.fun'
+        raw = RAW.replace(b'codex@hymecymeyseh.fun', alias.encode())
+        metadata = {**META, 'envelopeTo': alias}
+        self.assertEqual(screen(raw, metadata, SENDERS, SINCE, sender_policy='cloudflare'), 'eligible')
+        self.assertEqual(parse_eml(raw, alias)['to'], 'auroraixion@hymecymeyseh.fun')
+
     def test_screenshot_only_message_is_valid(self):
         raw = RAW.split(b'Hello from')[0].replace(
             b'Content-Type: text/plain;',

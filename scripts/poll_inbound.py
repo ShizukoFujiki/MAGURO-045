@@ -19,7 +19,7 @@ from ack_inbound import acknowledge, private_bytes, save_receipt
 from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership, writer
 from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, parse_eml
+from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, mailbox_for_recipient, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -87,7 +87,7 @@ def screen(raw, metadata, senders, not_before, return_path_domains=None, sender_
                     or any(not isinstance(a, str) or len(a) > 254 or not ADDRESS.fullmatch(a)
                            for a in canonical_accounts)):
                 return 'invalid-canonical-recipient-policy'
-            if metadata.get('envelopeTo') not in canonical_accounts:
+            if mailbox_for_recipient(metadata.get('envelopeTo')) not in canonical_accounts:
                 return 'recipient-not-configured'
         if len(raw) > (MAX_RAW if canonical_mime else LIMIT):
             return 'canonical-message-too-large' if canonical_mime else 'message-too-large'
@@ -299,7 +299,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 metadata = client.get_metadata(key)
                 if client.get_value(key) != raw:
                     raise ValueError('Local and cloud originals differ')
-                if metadata.get('envelopeTo') in canonical_accounts:
+                mailbox = mailbox_for_recipient(metadata.get('envelopeTo'))
+                if mailbox in canonical_accounts:
                     counts['delegated'] += 1
                     continue
                 reason = screen(raw, metadata, senders, not_before, return_path_domains, sender_policy)
@@ -312,7 +313,7 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                     continue
                 counts['eligible'] += 1
                 if not dry_run:
-                    with legacy_writer(ingress_ownership, metadata['envelopeTo']):
+                    with legacy_writer(ingress_ownership, mailbox):
                         mid = import_message(path, metadata['envelopeTo'], url, token)
                         acknowledge(client, path, mid, url, token)
                     counts['imported'] += 1
