@@ -57,7 +57,22 @@ ALLOWED_RECIPIENTS = {
     # Retain support for archived messages addressed to the former mailbox.
     'codex@hymecymeyseh.fun',
     'auroraixion@hymecymeyseh.fun',
+    'robinhood@hymecymeyseh.fun',
 }
+
+MAILBOX_ALIASES = {
+    'robinhood@hymecymeyseh.fun': 'auroraixion@hymecymeyseh.fun',
+}
+
+
+def mailbox_for_recipient(recipient):
+    """Resolve an explicitly configured inbound alias to its owning mailbox."""
+    if not isinstance(recipient, str):
+        return None
+    recipient = recipient.lower()
+    if recipient not in ALLOWED_RECIPIENTS:
+        return None
+    return MAILBOX_ALIASES.get(recipient, recipient)
 
 
 def decode(value):
@@ -113,7 +128,8 @@ def parse_eml(raw, recipient):
     if len(raw) > LIMIT:
         raise ImportRejected('message-too-large')
     recipient = recipient.lower()
-    if recipient not in ALLOWED_RECIPIENTS:
+    mailbox = mailbox_for_recipient(recipient)
+    if mailbox is None:
         raise ImportRejected('recipient-not-configured')
     message = BytesParser(policy=policy.default).parsebytes(raw)
     sender = (message['From'].addresses[0].addr_spec.lower()
@@ -161,7 +177,7 @@ def parse_eml(raw, recipient):
         raise ImportRejected('decoded-attachment-too-large')
     return {
         'from': sender,
-        'to': recipient,
+        'to': mailbox,
         'subject': subject,
         'body': body,
         'filename': filename,
