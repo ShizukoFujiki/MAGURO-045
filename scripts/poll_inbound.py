@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 
 from ack_inbound import acknowledge, private_bytes, save_receipt
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ALLOWED_RECIPIENTS, ADDRESS, LIMIT, import_message, parse_eml
+from import_eml import (ALLOWED_RECIPIENTS, ADDRESS, LIMIT, import_message,
+                        mailbox_for_recipient, parse_eml)
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -101,9 +102,10 @@ def adapter_for_recipient(recipient, default_url, default_token, mailbox_routes=
     """Return the one adapter assigned to a recipient, or fail closed."""
     if mailbox_routes is None:
         return default_url, default_token
-    if not isinstance(recipient, str) or recipient.lower() not in mailbox_routes:
+    mailbox = mailbox_for_recipient(recipient)
+    if mailbox is None or mailbox not in mailbox_routes:
         raise ValueError('No mailbox adapter route is configured for this recipient')
-    route = mailbox_routes[recipient.lower()]
+    route = mailbox_routes[mailbox]
     return route['url'], route['token']
 
 

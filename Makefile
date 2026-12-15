@@ -19,6 +19,8 @@ test: build/mailbridge
 	python3 tests/imap_source_idempotency.py
 	python3 tests/imap_api_secret_files.py
 	python3 tests/imap_api_mailbox_index.py
+test-robinhood-alias-acceptance:
+	python3 tests/robinhood_alias_acceptance.py
 clean:
 	rm -rf build
-.PHONY: all test clean
+.PHONY: all test test-robinhood-alias-acceptance clean

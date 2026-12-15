@@ -35,7 +35,22 @@ ALLOWED_RECIPIENTS = {
     # Retain support for archived messages addressed to the former mailbox.
     'codex@hymecymeyseh.fun',
     'auroraixion@hymecymeyseh.fun',
+    'robinhood@hymecymeyseh.fun',
 }
+
+MAILBOX_ALIASES = {
+    'robinhood@hymecymeyseh.fun': 'auroraixion@hymecymeyseh.fun',
+}
+
+
+def mailbox_for_recipient(recipient):
+    """Resolve an explicit delivery alias to its primary mailbox."""
+    if not isinstance(recipient, str):
+        return None
+    recipient = recipient.lower()
+    if recipient not in ALLOWED_RECIPIENTS:
+        return None
+    return MAILBOX_ALIASES.get(recipient, recipient)
 
 
 def decode(value):
@@ -107,7 +122,8 @@ def parse_eml(raw, recipient):
     if len(raw) > LIMIT:
         raise ValueError('Raw message exceeds Mailbridge 16 MiB limit')
     recipient = recipient.lower()
-    if recipient not in ALLOWED_RECIPIENTS:
+    mailbox = mailbox_for_recipient(recipient)
+    if mailbox is None:
         raise ValueError('Recipient is not one of the configured Mailbridge inboxes')
     message = BytesParser(policy=policy.default).parsebytes(raw)
     sender = (message['From'].addresses[0].addr_spec.lower()
@@ -159,7 +175,7 @@ def parse_eml(raw, recipient):
     filename, attachment = attachments[0] if attachments else ('', None)
     return {
         'from': sender,
-        'to': recipient,
+        'to': mailbox,
         'subject': subject,
         'body': body,
         'filename': filename,
@@ -199,7 +215,7 @@ def import_message(path, recipient, url, token, dry_run=False, raw_import=False)
     }
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     if raw_import:
-        headers.update({'X-Mailbridge-Account': recipient,
+        headers.update({'X-Mailbridge-Account': parsed['to'],
                         'X-Mailbridge-Envelope-To': recipient,
                         'X-Mailbridge-Source-Key': source_key,
                         'Content-Type': 'message/rfc822'})

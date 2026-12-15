@@ -25,7 +25,7 @@ import threading
 from typing import NamedTuple
 from urllib.parse import quote, unquote, urlsplit
 
-from import_eml import ALLOWED_RECIPIENTS, HTMLText, parse_eml
+from import_eml import ALLOWED_RECIPIENTS, HTMLText, mailbox_for_recipient, parse_eml
 
 PROJECT = Path(__file__).resolve().parents[1]
 BASE = Path(os.environ.get('MAILBRIDGE_DOVECOT_RUNTIME', PROJECT / '.runtime/dovecot-sidecar'))
@@ -122,7 +122,10 @@ def validate_aliases(value, account):
     if len(aliases) != len(set(aliases)):
         raise ValueError('MAILBRIDGE_IMAP_ALIASES contains a duplicate address')
     if any(address != address.lower() or not ADDRESS_RE.fullmatch(address)
-           or address not in ALLOWED_RECIPIENTS or address == account for address in aliases):
+           or address not in ALLOWED_RECIPIENTS or address == account
+           or (mailbox_for_recipient(address) != address
+               and mailbox_for_recipient(address) != account)
+           for address in aliases):
         raise ValueError('MAILBRIDGE_IMAP_ALIASES contains an unsupported address')
     return frozenset(aliases)
 

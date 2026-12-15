@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import signal
 import stat
@@ -13,11 +14,12 @@ import subprocess
 import sys
 
 PROJECT = Path(__file__).resolve().parents[1]
-BASE = PROJECT / '.runtime/dovecot-claude-staging'
+BASE = Path(os.environ.get('MAILBRIDGE_DOVECOT_RUNTIME',
+                           PROJECT / '.runtime/dovecot-claude-staging'))
 PACKAGE_ROOT = PROJECT / '.runtime/dovecot-pilot/root'
-ADDRESS = 'claude@hymecymeyseh.fun'
-IMAPS_PORT = 19994
-LMTP_PORT = 2025
+ADDRESS = os.environ.get('MAILBRIDGE_IMAP_ACCOUNT', 'claude@hymecymeyseh.fun').lower()
+IMAPS_PORT = int(os.environ.get('MAILBRIDGE_IMAPS_PORT', '19994'))
+LMTP_PORT = int(os.environ.get('MAILBRIDGE_LMTP_PORT', '2025'))
 child = None
 
 
@@ -74,7 +76,13 @@ def prepare():
 
     user = pwd.getpwuid(os.getuid()).pw_name
     group = grp.getgrgid(os.getgid()).gr_name
-    password_file = BASE / 'claude-password'
+    localpart = ADDRESS.split('@', 1)[0]
+    if not re.fullmatch(r'[a-z0-9._+-]{1,64}@hymecymeyseh\.fun', ADDRESS):
+        raise RuntimeError('Staging address must be a valid Mailbridge address')
+    for port in (IMAPS_PORT, LMTP_PORT):
+        if not 1024 <= port <= 65535:
+            raise RuntimeError('Staging ports must be between 1024 and 65535')
+    password_file = BASE / f'{localpart}-password'
     if not password_file.exists():
         private_file(password_file, (secrets.token_urlsafe(32) + '\n').encode())
     info = password_file.lstat()
@@ -86,7 +94,7 @@ def prepare():
         raise RuntimeError('Claude IMAP password file is empty or invalid')
 
     digest = base64.b64encode(hashlib.sha512(password.encode()).digest()).decode()
-    home = BASE / 'mail' / 'claude'
+    home = BASE / 'mail' / localpart
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o077:
         raise RuntimeError('Claude Maildir home must be private and owned by maildev')
@@ -209,7 +217,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     child = subprocess.Popen(command, env=env)
-    print(f'Claude staging Dovecot: {ADDRESS}; IMAPS 127.0.0.1:{IMAPS_PORT}; '
+    print(f'Dovecot staging: {ADDRESS}; IMAPS 127.0.0.1:{IMAPS_PORT}; '
           f'LMTP 127.0.0.1:{LMTP_PORT}', flush=True)
     result = child.wait()
     if result:

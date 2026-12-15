@@ -10,7 +10,7 @@ from poll_inbound import (adapter_for_recipient, cache_policy, load_config, scre
                           validate_return_path_domains)
 from fetch_inbound import fetch_pending
 from imap_api_sidecar import validate_aliases
-from import_eml import parse_eml
+from import_eml import mailbox_for_recipient, parse_eml
 
 RAW = b'''Received: from mail.example.net by cloudflare-email.net (cloudflare) id test\r
 Authentication-Results: mx.cloudflare.net;\r
@@ -61,6 +61,25 @@ class Screening(unittest.TestCase):
                          ('fallback', 'token'))
         with self.assertRaisesRegex(ValueError, 'No mailbox adapter route'):
             adapter_for_recipient(META['envelopeTo'], 'unused', 'unused', runtime)
+
+    def test_robinhood_alias_uses_only_auroraixion_route(self):
+        routes = {
+            'auroraixion@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8791', 'token': 'auroraixion-token'},
+            'maildev@hymecymeyseh.fun': {
+                'url': 'http://127.0.0.1:8792', 'token': 'maildev-token'},
+        }
+        self.assertEqual(mailbox_for_recipient('robinhood@hymecymeyseh.fun'),
+                         'auroraixion@hymecymeyseh.fun')
+        self.assertEqual(adapter_for_recipient('robinhood@hymecymeyseh.fun', '', '', routes),
+                         ('http://127.0.0.1:8791', 'auroraixion-token'))
+        alias_raw = RAW.replace(b'To: codex@hymecymeyseh.fun',
+                                b'To: robinhood@hymecymeyseh.fun')
+        parsed = parse_eml(alias_raw, 'robinhood@hymecymeyseh.fun')
+        self.assertEqual(parsed['to'], 'auroraixion@hymecymeyseh.fun')
+        with self.assertRaisesRegex(ValueError, 'No mailbox adapter route'):
+            adapter_for_recipient('robinhood@hymecymeyseh.fun', '', '', {
+                'maildev@hymecymeyseh.fun': routes['maildev@hymecymeyseh.fun']})
 
     def test_mailbox_routes_reject_nonloopback_and_unknown_recipients(self):
         with self.assertRaisesRegex(ValueError, '127.0.0.1:PORT'):
@@ -115,6 +134,12 @@ class Screening(unittest.TestCase):
         self.assertEqual(validate_aliases('codex@hymecymeyseh.fun',
                                           'claude@hymecymeyseh.fun'),
                          frozenset({'codex@hymecymeyseh.fun'}))
+        self.assertEqual(validate_aliases('robinhood@hymecymeyseh.fun',
+                                          'auroraixion@hymecymeyseh.fun'),
+                         frozenset({'robinhood@hymecymeyseh.fun'}))
+        with self.assertRaisesRegex(ValueError, 'unsupported address'):
+            validate_aliases('robinhood@hymecymeyseh.fun',
+                             'maildev@hymecymeyseh.fun')
         for value in ('attacker@example.net', 'claude@hymecymeyseh.fun',
                       'codex@hymecymeyseh.fun,CODEX@hymecymeyseh.fun',
                       'codex@hymecymeyseh.fun,codex@hymecymeyseh.fun'):

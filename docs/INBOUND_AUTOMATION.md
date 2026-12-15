@@ -85,13 +85,15 @@ key before appending, and the poller verifies stored metadata, body and
 attachments before it writes the shared Cloudflare acknowledgment receipt.
 
 For multiple mailboxes, configure one exact recipient-to-adapter entry per
-account under `mailbox_routes`. A single poller reads the shared archive and
+primary account under `mailbox_routes`. A single poller reads the shared archive and
 routes each message to its selected loopback adapter; do not start one poller
 per account. Each route has a private token file. A Dovecot adapter accepts its
 primary account address and aliases explicitly listed in
-`MAILBRIDGE_IMAP_ALIASES`. Each alias needs its own `mailbox_routes` entry
-pointing to that same adapter URL and token file. An alias shares the primary
-mailbox, credentials, and API access; it is not a separate inbox or login.
+`MAILBRIDGE_IMAP_ALIASES`. The poller resolves configured aliases to their
+primary mailbox before selecting an adapter. Robinhood mail therefore uses the
+Auroraixion route and lands in Auroraixion's IMAP inbox; it cannot select the
+Maildev route. An alias shares the primary mailbox, credentials, and API access;
+it is not a separate inbox or login.
 Missing routes are held with `no-mailbox-route` and are not acknowledged. No
 production aliases are currently configured.
 

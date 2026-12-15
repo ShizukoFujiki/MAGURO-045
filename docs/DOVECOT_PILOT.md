@@ -129,9 +129,14 @@ not advertise this feature; use the Dovecot adapter endpoint for these commands.
 The adapter can also accept explicitly configured aliases through
 `MAILBRIDGE_IMAP_ALIASES`. An alias uses the primary mailbox's Dovecot account,
 password, and API token; it does not create a separate inbox or login. The
-isolated staging unit has no aliases configured. A temporary test-only alias
-process passed inbound routing and client visibility without changing that
-unit.
+Robinhood alias is assigned to `auroraixion@hymecymeyseh.fun`; its adapter must
+set `MAILBRIDGE_IMAP_ACCOUNT=auroraixion@hymecymeyseh.fun` and
+`MAILBRIDGE_IMAP_ALIASES=robinhood@hymecymeyseh.fun`. The inbound poller routes
+the alias through the Auroraixion adapter and verifies the imported source
+before acknowledging it. DevOps must apply that environment to the deployed
+Auroraixion adapter; changing the project does not change the live `/opt`
+poller or service configuration. The isolated Claude staging unit keeps its
+separate test-only alias configuration.
 
 The adapter's `/v1/health` response now authenticates to its configured IMAP
 account, selects `INBOX`, and parses the selectable mailbox list before
