@@ -6,7 +6,7 @@ import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from poll_inbound import (adapter_for_recipient, cache_policy, load_config, screen,
-                          timestamp, validate_mailbox_routes,
+                          pilot_route_for_message, timestamp, validate_mailbox_routes,
                           validate_return_path_domains)
 from fetch_inbound import fetch_pending
 from imap_api_sidecar import validate_aliases
@@ -81,6 +81,26 @@ class Screening(unittest.TestCase):
             adapter_for_recipient('robinhood@hymecymeyseh.fun', '', '', {
                 'maildev@hymecymeyseh.fun': routes['maildev@hymecymeyseh.fun']})
 
+    def test_pilot_route_resolves_alias_but_leaves_legacy_recipients_unselected(self):
+        route = {'recipient': 'auroraixion@hymecymeyseh.fun',
+                 'url': 'http://127.0.0.1:8791', 'token': 'pilot-token',
+                 'not_before': '2026-10-04T00:00:00Z'}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'message.eml'
+            selected = pilot_route_for_message(
+                path, 'a' * 64, 'robinhood@hymecymeyseh.fun', {route['recipient']: route},
+                received_at='2026-10-05T00:00:00Z', assign=True)
+            self.assertEqual(selected, (route['url'], route['token']))
+            saved = json.loads(path.with_suffix('.pilot-route.json').read_text())
+            self.assertEqual(saved['recipient'], route['recipient'])
+            # Acknowledgment recovery sees the canonical owner from the verified import.
+            self.assertEqual(pilot_route_for_message(
+                path, 'a' * 64, route['recipient'], {route['recipient']: route}), selected)
+            # Unselected mail keeps the original C API acknowledgment path.
+            self.assertIsNone(pilot_route_for_message(
+                path.parent / 'legacy.eml', 'b' * 64, 'maildev@hymecymeyseh.fun',
+                {route['recipient']: route}))
+
     def test_mailbox_routes_reject_nonloopback_and_unknown_recipients(self):
         with self.assertRaisesRegex(ValueError, '127.0.0.1:PORT'):
             validate_mailbox_routes({'claude@hymecymeyseh.fun': {
@@ -128,6 +148,45 @@ class Screening(unittest.TestCase):
             path.write_text(json.dumps(config))
             path.chmod(0o600)
             with self.assertRaisesRegex(ValueError, 'require import_backend'):
+                load_config(path)
+
+    def test_pilot_routes_are_validated_for_c_api_default(self):
+        config = {
+            'cloudflare_account_id': 'a' * 32,
+            'kv_namespace_id': 'b' * 32,
+            'cloudflare_token_file': '/private/cloudflare.token',
+            'mailbridge_token_file': '/private/mailbridge.token',
+            'allowed_senders': [],
+            'sender_policy': 'authenticated',
+            'import_backend': 'c-api',
+            'not_before': '2026-10-04T00:00:00Z',
+            'pilot_mailbox_routes': [{
+                'recipient': 'auroraixion@hymecymeyseh.fun',
+                'url': 'http://127.0.0.1:8791',
+                'token_file': '/private/auroraixion.token',
+                'not_before': '2026-10-04T00:00:00Z',
+            }],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'inbound.json'
+            path.write_text(json.dumps(config))
+            path.chmod(0o600)
+            self.assertEqual(load_config(path)['pilot_mailbox_routes'],
+                             config['pilot_mailbox_routes'])
+
+            conflicting = {**config, 'pilot_mailbox_route': config['pilot_mailbox_routes'][0]}
+            path.write_text(json.dumps(conflicting))
+            with self.assertRaisesRegex(ValueError, 'either pilot_mailbox_route'):
+                load_config(path)
+
+            alias_duplicate = {**config, 'pilot_mailbox_routes': [
+                *config['pilot_mailbox_routes'], {
+                    **config['pilot_mailbox_routes'][0],
+                    'recipient': 'robinhood@hymecymeyseh.fun',
+                    'url': 'http://127.0.0.1:8792',
+                }]}
+            path.write_text(json.dumps(alias_duplicate))
+            with self.assertRaisesRegex(ValueError, 'distinct mailbox'):
                 load_config(path)
 
     def test_aliases_require_explicit_known_distinct_addresses(self):

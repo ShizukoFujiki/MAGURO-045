@@ -174,23 +174,23 @@ def main():
             }
             adapter = start_adapter(adapter_env, OWNER, token, ALIAS, api_port)
             url = f'http://127.0.0.1:{api_port}'
-            routes = {
-                OWNER: {'url': url, 'token': token},
-                # This deliberately unreachable route proves the alias cannot
-                # be sent to the other pilot mailbox.
-                OTHER: {'url': f'http://127.0.0.1:{free_port()}', 'token': 'unused'},
-            }
-            route_config = {
-                OWNER: {'url': url, 'token_file': str(token_file)},
-                OTHER: {'url': routes[OTHER]['url'], 'token_file': str(token_file)},
+            # Exercise production's C API default plus an isolated Dovecot pilot.
+            # The alias resolves to the Auroraixion route before default fallback.
+            pilot = {
+                OWNER: {'recipient': OWNER, 'url': url, 'token': token,
+                        'not_before': (now - timedelta(days=1)).isoformat()},
+                # This deliberately unreachable pilot proves Robinhood cannot select
+                # the other account's route.
+                OTHER: {'recipient': OTHER, 'url': f'http://127.0.0.1:{free_port()}',
+                        'token': 'unused',
+                        'not_before': (now - timedelta(days=1)).isoformat()},
             }
             with tempfile.TemporaryDirectory(prefix='spool-', dir=directory) as spool_dir:
                 spool = Path(spool_dir)
                 def poll():
                     return poll_once(archive, spool, set(), now - timedelta(days=1),
                         url, token, sender_policy='authenticated', refresh=True,
-                        import_backend='dovecot-imap-api', mailbox_routes=routes,
-                        mailbox_route_config=route_config)
+                        import_backend='c-api', pilot=pilot)
 
                 first = poll()
                 assert first['errors'] == 1 and archive.receipt is None, first
@@ -209,9 +209,30 @@ def main():
                 assert source_count(imaps_port, base / 'auroraixion-password',
                                     base / 'certs/server.pem', source_key) == 1
 
-            print('PASS: Robinhood was routed to Auroraixion Dovecot, the Maildev route '
-                  'was not selected, retry created no duplicate, and acknowledgment '
-                  'followed verified IMAP readback.')
+                # A verified legacy C API receipt must still recover its normal
+                # acknowledgment through the default endpoint when no pilot matches.
+                from unittest.mock import patch
+                from poll_inbound import poll_once as run_poll
+                legacy_metadata = {**metadata, 'envelopeTo': OTHER}
+                legacy = FakeArchive(raw, legacy_metadata)
+                legacy.receipt = {'version': 1, 'state': 'imported', 'key': legacy.key,
+                    'source_key': source_key, 'message_id': '1' * 32, 'recipient': OTHER}
+                legacy_spool = Path(spool_dir) / 'legacy'
+                legacy_spool.mkdir(mode=0o700)
+                local_eml = legacy_spool / legacy.key.split('/')[-1]
+                local_eml.write_bytes(raw)
+                local_eml.chmod(0o600)
+                with patch('poll_inbound.acknowledge') as ack:
+                    recovered = run_poll(legacy, legacy_spool, set(), now - timedelta(days=1),
+                        'http://127.0.0.1:8787', 'legacy-c-token', sender_policy='authenticated',
+                        refresh=True, import_backend='c-api', pilot=pilot)
+                assert recovered['processed'] == 1 and recovered['errors'] == 0, recovered
+                assert ack.call_args.args[3:] == ('http://127.0.0.1:8787', 'legacy-c-token'), ack.call_args
+
+            print('PASS: production C-default pilot routing sent Robinhood to Auroraixion '
+                  'Dovecot only, retry created no duplicate, acknowledgment followed '
+                  'verified IMAP readback, and an existing legacy C API acknowledgment '
+                  'still used its default route.')
         finally:
             if adapter:
                 adapter.terminate()

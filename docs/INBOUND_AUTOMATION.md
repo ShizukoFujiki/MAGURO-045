@@ -84,6 +84,30 @@ INBOX with internal source and message identifiers. A retry searches by source
 key before appending, and the poller verifies stored metadata, body and
 attachments before it writes the shared Cloudflare acknowledgment receipt.
 
+For a staged account while keeping the legacy C API as the default, configure
+`pilot_mailbox_routes`. The pilot is selected only for its exact primary
+recipient and after `not_before`; all other recipients keep the legacy import
+and acknowledgment path. Supported aliases are resolved to their primary
+mailbox before pilot selection, so Robinhood mail selects the Auroraixion pilot
+route even though the Cloudflare envelope recipient is the alias:
+
+```json
+"pilot_mailbox_routes": [
+  {
+    "recipient": "auroraixion@hymecymeyseh.fun",
+    "url": "http://127.0.0.1:8791",
+    "token_file": "/absolute/private/path/auroraixion.token",
+    "not_before": "2026-12-16T00:00:00Z"
+  }
+]
+```
+
+The poller stores the canonical pilot route decision beside the archived
+message before import. Retries and acknowledgment recovery reuse that decision;
+the archive receipt is written only after the selected mailbox readback has
+been verified. This configuration changes repository behavior only; it does
+not alter a deployed poller or its settings.
+
 For multiple mailboxes, configure one exact recipient-to-adapter entry per
 primary account under `mailbox_routes`. A single poller reads the shared archive and
 routes each message to its selected loopback adapter; do not start one poller
