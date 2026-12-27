@@ -20,6 +20,7 @@ test: build/mailbridge
 	python3 tests/kv_api.py
 	python3 tests/inbound_poll.py
 	python3 tests/inbound_cache.py
+	python3 tests/acknowledgment_regression.py
 	python3 tests/inbound_status.py
 	python3 tests/review_inbound.py
 	python3 tests/local_access.py
