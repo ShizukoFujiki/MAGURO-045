@@ -117,6 +117,16 @@ def acknowledge(client, path, mid, url, token, dry_run=False):
         stored_names = json.loads(reader.get(mid + '/attachments'))
     except (RuntimeError, ValueError):
         raise ValueError('Stored attachment list is missing or invalid') from None
+    if isinstance(stored_names, dict) and set(stored_names) == {"attachments"}:
+        entries = stored_names["attachments"]
+        if isinstance(entries, list) and all(
+            isinstance(entry, dict)
+            and type(entry.get("index")) is int
+            and entry["index"] == index
+            and isinstance(entry.get("filename"), str)
+            for index, entry in enumerate(entries)
+        ):
+            stored_names = [entry["filename"] for entry in entries]
     if stored_names != expected_names:
         raise ValueError('Stored attachment list does not match the archived email')
     for index, (_, payload) in enumerate(parsed['attachments']):
