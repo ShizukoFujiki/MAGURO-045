@@ -27,6 +27,20 @@ these for the owner-selected test mailbox:
 
 ## iPhone account settings
 
+Before entering an account password, run this read-only preflight from a
+computer on a network outside the server's LAN:
+
+```sh
+python3 scripts/check_mail_client_endpoint.py postoffice.hymecymeyseh.fun --json
+```
+
+It checks for a globally routable DNS address, a hostname-verified IMAPS TLS
+connection, and SMTP STARTTLS with an advertised AUTH mechanism. It uses no
+credentials and sends no email. A passing result is only a network/TLS
+preflight; it does not prove account login, mailbox delivery, or sending. Do not
+run the check against the temporary `localhost` certificate or treat a
+loopback-only staging listener as public readiness.
+
 Use **Settings → Apps → Mail → Mail Accounts → Add Account → Other → Add Mail
 Account → IMAP**. The exact menu labels can vary by iOS version.
 
