@@ -32,24 +32,25 @@ class FakePath:
         return False
 
 class AcknowledgmentRegression(unittest.TestCase):
-    def run_case(self, attachment_list, payload=b'image-data', expect_success=True):
+    def run_case(self, attachment_list, payload=b'image-data', expect_success=True,
+                 parsed=PARSED):
         reader = Mock()
         def get(path):
             if path.endswith('/metadata'):
-                return json.dumps({'from': PARSED['from'], 'to': PARSED['to'],
-                                   'subject': PARSED['subject'], 'filename': PARSED['filename']}).encode()
+                return json.dumps({'from': parsed['from'], 'to': parsed['to'],
+                                   'subject': parsed['subject'], 'filename': parsed['filename']}).encode()
             if path.endswith('/attachments'):
                 return json.dumps(attachment_list).encode()
             if path.endswith('/attachments/0'):
                 return payload
-            return PARSED['body']
+            return parsed['body']
         reader.get.side_effect = get
         client = Mock()
         client.get_value.return_value = RAW
-        client.get_metadata.return_value = {'envelopeTo': PARSED['to']}
+        client.get_metadata.return_value = {'envelopeTo': parsed['to']}
         with patch.object(ack, 'Path', return_value=FakePath()), \
              patch.object(ack, 'private_bytes', return_value=RAW), \
-             patch.object(ack, 'parse_eml', return_value=PARSED), \
+             patch.object(ack, 'parse_eml', return_value=parsed), \
              patch.object(ack, 'encoded', side_effect=lambda x: x), \
              patch.object(ack, 'MailbridgeReader', return_value=reader), \
              patch.object(ack, 'read_receipt', return_value=None), \
@@ -67,6 +68,11 @@ class AcknowledgmentRegression(unittest.TestCase):
 
     def test_legacy_filename_list_is_accepted(self):
         self.run_case(['photo.jpg'])
+
+    def test_legacy_single_attachment_parser_shape_is_accepted(self):
+        parsed = {key: value for key, value in PARSED.items() if key != 'attachments'}
+        parsed['attachment'] = b'image-data'
+        self.run_case(['photo.jpg'], parsed=parsed)
 
     def test_structured_attachment_list_is_accepted(self):
         self.run_case({'attachments': [{'index': 0, 'filename': 'photo.jpg'}]})

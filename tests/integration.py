@@ -346,8 +346,18 @@ with tempfile.TemporaryDirectory(prefix='test-', dir=ROOT / 'build') as tmp:
             assert 'attachment' in str(exc)
         assert plain_kv.writes == 0
         (data / plain_id / 'attachment').unlink()
-        acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
-        assert plain_kv.writes == 1
+        try:
+            acknowledge(plain_kv, plain_path, plain_id, api_url, TOKEN)
+            raise AssertionError('missing declared attachment was acknowledged')
+        except ValueError as exc:
+            assert 'attachment' in str(exc)
+        assert plain_kv.writes == 0
+        clean_kv = FakeKV()
+        clean_kv.remote_raw = plain_kv.remote_raw.replace(b'Plain test', b'Clean plain test')
+        clean_path = fetch_pending(clean_kv, Path(tmp) / 'plain-clean')[0][0]
+        clean_id = import_message(clean_path, bot.address, api_url, TOKEN)
+        acknowledge(clean_kv, clean_path, clean_id, api_url, TOKEN)
+        assert clean_kv.writes == 1
         # Automatic polling uses the real API: screening, dry-run, interrupted
         # acknowledgment, retry without duplication, and local receipt recovery.
         poll_kv = FakeKV()

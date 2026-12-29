@@ -109,7 +109,14 @@ def acknowledge(client, path, mid, url, token, dry_run=False):
         raise ValueError('Stored message source key does not match the archived email')
     if reader.get(mid) != parsed['body']:
         raise ValueError('Stored message body does not match the archived email')
-    expected_names = [encoded(name) for name, _ in parsed['attachments']]
+    # The main-branch importer returns the original single-attachment shape.
+    # Newer importers return an indexed attachment list; accept both so this
+    # verifier can be integrated without changing the production parser/API.
+    parsed_attachments = parsed.get('attachments')
+    if parsed_attachments is None:
+        attachment = parsed.get('attachment')
+        parsed_attachments = [(parsed.get('filename', ''), attachment)] if attachment is not None else []
+    expected_names = [encoded(name) for name, _ in parsed_attachments]
     try:
         stored_names = json.loads(reader.get(mid + '/attachments'))
     except (RuntimeError, ValueError):
@@ -126,7 +133,7 @@ def acknowledge(client, path, mid, url, token, dry_run=False):
             stored_names = [entry["filename"] for entry in entries]
     if stored_names != expected_names:
         raise ValueError('Stored attachment list does not match the archived email')
-    for index, (_, payload) in enumerate(parsed['attachments']):
+    for index, (_, payload) in enumerate(parsed_attachments):
         try:
             stored_payload = reader.get(f'{mid}/attachments/{index}')
         except RuntimeError:
