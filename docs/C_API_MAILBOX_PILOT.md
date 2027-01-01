@@ -38,6 +38,10 @@ The real disposable Dovecot test exercises the entire C HTTP → private adapter
 → hostname-verified TLS IMAP path, including HTML, two attachments, account
 isolation, folder moves, deletion and unchanged unread state. Portable API
 tests additionally exercise adapter/IMAP outages and invalid credentials.
+The disposable Dovecot fixture also verifies operator-managed account creation,
+password reset (old password rejected), disablement, and re-enablement using
+only its temporary passwd file. This is lifecycle coverage for the pilot
+backend; Mailbridge does not provide account signup or credential management.
 
 ## Running the disposable test
 
@@ -112,7 +116,7 @@ restarting the listing. There is no cursor expiry or persistent listing session.
 SQLite scan/query planning is not given a hard work budget in this pilot.
 
 Writes, flag updates, folder discovery beyond INBOX, migration of live mail,
-credential provisioning/rotation, concurrent service operation, rate limiting,
+production credential provisioning/rotation, concurrent service operation, rate limiting,
 public HTTPS and external-client
 acceptance remain future work. INBOX discovery is capped at 1,000 UIDs and 20
 messages per page; responses are not a frozen mailbox snapshot. Duplicate markers
