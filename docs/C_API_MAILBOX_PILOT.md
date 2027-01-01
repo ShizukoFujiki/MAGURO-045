@@ -16,11 +16,20 @@ replace the running Mailbridge service or enable public account signup.
   single lowercase 32-hex `after` value; it cannot select another account.
 - `GET /v1/mailbox/messages/DELIVERY_ID/raw` returns the actual IMAP MIME
   message, including its delivery marker and original MIME suffix.
+- `GET /v1/mailbox/messages/DELIVERY_ID/headers` returns only the full original
+  RFC 5322 header block. It finds the journal-marked copy with read-only folder
+  searches and `BODY.PEEK[HEADER]`, then confirms the marker and saved original
+  header suffix; it never fetches the message body or attachments.
 - `GET /v1/mailbox/inbox` lists ordinary messages found by read-only IMAP
   `UID SEARCH ALL` in the authenticated account's `INBOX`, including mail
   delivered directly to Dovecot without a Mailbridge journal record. It reads
   bounded headers only; `GET /v1/mailbox/inbox/IMAP_ID/raw` retrieves the
   selected message and its original MIME attachments.
+- `GET /v1/mailbox/inbox/IMAP_ID/headers` returns only that message's original
+  header block using `BODY.PEEK[HEADER]`. Both header routes preserve repeated
+  fields and folded lines, are account-scoped, and leave message flags alone.
+  Header blocks are limited to 64 KiB; missing, stale, ambiguous or unverifiable
+  identities fail without synthesizing headers.
 - IMAP IDs encode the selected INBOX `UIDVALIDITY` and UID. They remain usable
   while that UIDVALIDITY is unchanged, but can become stale after mailbox
   recreation or message expunge. A stale UIDVALIDITY returns 409 and the client
@@ -36,8 +45,10 @@ replace the running Mailbridge service or enable public account signup.
 
 The real disposable Dovecot test exercises the entire C HTTP → private adapter
 → hostname-verified TLS IMAP path, including HTML, two attachments, account
-isolation, folder moves, deletion and unchanged unread state. Portable API
-tests additionally exercise adapter/IMAP outages and invalid credentials.
+isolation, folder moves, deletion, header-only reads and unchanged unread state.
+Portable API tests additionally exercise adapter/IMAP outages, invalid
+credentials, repeated and folded headers, and ensure a header request uses only
+`BODY.PEEK[HEADER]`.
 The disposable Dovecot fixture also verifies operator-managed account creation,
 password reset (old password rejected), disablement, and re-enablement using
 only its temporary passwd file. This is lifecycle coverage for the pilot
@@ -116,9 +127,9 @@ restarting the listing. There is no cursor expiry or persistent listing session.
 SQLite scan/query planning is not given a hard work budget in this pilot.
 
 Writes, flag updates, folder discovery beyond INBOX, migration of live mail,
-production credential provisioning/rotation, concurrent service operation, rate limiting,
-public HTTPS and external-client
-acceptance remain future work. INBOX discovery is capped at 1,000 UIDs and 20
+production credential provisioning/rotation, concurrent service operation,
+rate limiting, public HTTPS and external-client acceptance remain future work.
+INBOX discovery is capped at 1,000 UIDs and 20
 messages per page; responses are not a frozen mailbox snapshot. Duplicate markers
 require operator investigation. No live deployment, SMTP cutover, Worker change
 or additional polling is part of this change.

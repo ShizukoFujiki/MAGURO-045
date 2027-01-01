@@ -89,6 +89,11 @@ def exercise(base, imap_settings, journal, accounts, original):
             code, raw = request('/v1/mailbox/messages/' + delivery_id + '/raw')
             assert code == 200 and raw.endswith(original), 'C API original MIME mismatch'
             assert request('/v1/mailbox/messages/' + delivery_id + '/raw', token=tokens[1])[0] == 404
+            code, header = request('/v1/mailbox/messages/' + delivery_id + '/headers')
+            assert (code == 200 and header.endswith(b'\r\n\r\n')
+                    and b'X-Mailbridge-Delivery-ID: ' + delivery_id.encode() in header
+                    and b'Plain text preserved.' not in header), 'C API did not return headers only'
+            assert request('/v1/mailbox/messages/' + delivery_id + '/headers', token=tokens[1])[0] == 404
         client_command = [sys.executable, str(PROJECT / 'clients/shared_mailbox.py'),
                           '--url', 'http://127.0.0.1:' + str(port)]
         client_env = {**os.environ, 'MAILBRIDGE_MAILBOX_TOKEN': tokens[0]}
@@ -99,6 +104,21 @@ def exercise(base, imap_settings, journal, accounts, original):
         reading = subprocess.run([*client_command, 'read', delivery_id], env=client_env,
                                  capture_output=True, text=True, timeout=30)
         assert reading.returncode == 0 and 'Attachments (retained in original MIME):' in reading.stdout
+        header_view = subprocess.run([*client_command, 'headers', delivery_id], env=client_env,
+                                     capture_output=True, text=True, timeout=30)
+        assert (header_view.returncode == 0 and 'X-Mailbridge-Delivery-ID: ' + delivery_id in header_view.stdout
+                and 'Plain text preserved.' not in header_view.stdout)
+
+        code, inbox_body = request('/v1/mailbox/inbox')
+        assert code == 200
+        inbox_messages = json.loads(inbox_body)['messages']
+        assert inbox_messages
+        inbox_id = inbox_messages[0]['id']
+        code, inbox_header = request('/v1/mailbox/inbox/' + inbox_id + '/headers')
+        assert code == 200 and inbox_header.endswith(b'\r\n\r\n')
+        imap_header_view = subprocess.run([*client_command, 'headers', inbox_id, '--imap'],
+                                          env=client_env, capture_output=True, text=True, timeout=30)
+        assert imap_header_view.returncode == 0 and 'Subject:' in imap_header_view.stdout
         downloaded = base / 'client-original.eml'
         download = subprocess.run([*client_command, 'download', delivery_id, '--output', str(downloaded)],
                                   env=client_env, capture_output=True, text=True, timeout=30)

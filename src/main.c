@@ -80,6 +80,7 @@ static bool mailbox_authorization(const char *value, char auth[257]) {
 static void mailbox_route(int c, const char *method, const char *path, const char *auth) {
     if (strcmp(method, "GET")) { error_response(c, 405, "Read-only mailbox pilot\n"); return; }
     bool raw = false;
+    bool headers = false;
     const char *messages_page = "/v1/mailbox/messages?after=";
     const char *inbox_page = "/v1/mailbox/inbox?after=";
     bool page = (!strncmp(path, messages_page, strlen(messages_page)) && valid_id(path + strlen(messages_page))) ||
@@ -90,12 +91,15 @@ static void mailbox_route(int c, const char *method, const char *path, const cha
         const char *prefix = !strncmp(path, "/v1/mailbox/messages/", 21) ? "/v1/mailbox/messages/" :
                              !strncmp(path, "/v1/mailbox/inbox/", 18) ? "/v1/mailbox/inbox/" : NULL;
         size_t n = prefix ? strlen(prefix) : 0;
-        if (!prefix || strlen(path + n) != 36 || strcmp(path + n + 32, "/raw")) {
+        size_t tail_length = strlen(path + n);
+        if (!prefix || (tail_length != 36 && tail_length != 40)) {
             error_response(c, 404, "Not found\n"); return;
         }
         memcpy(id, path + n, 32); id[32] = 0;
         if (!valid_id(id)) { error_response(c, 404, "Not found\n"); return; }
-        raw = true;
+        if (!strcmp(path + n + 32, "/raw")) raw = true;
+        else if (!strcmp(path + n + 32, "/headers")) headers = true;
+        else { error_response(c, 404, "Not found\n"); return; }
     }
     struct stat st;
     if (lstat(mailbox_socket, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 0077)) {
@@ -122,7 +126,8 @@ static void mailbox_route(int c, const char *method, const char *path, const cha
     char *body = malloc(size ? size : 1);
     if (!body) { close(s); error_response(c, 500, "Out of memory\n"); return; }
     ok = read_all(s, body, size); close(s);
-    if (ok) respond(c, (int)code, code == 200 ? (raw ? "message/rfc822" : "application/json") :
+    if (ok) respond(c, (int)code, code == 200 ? (headers ? "text/rfc822-headers" :
+                    (raw ? "message/rfc822" : "application/json")) :
                     "text/plain; charset=utf-8", body, size);
     else error_response(c, 502, "Incomplete mailbox adapter response\n");
     free(body);

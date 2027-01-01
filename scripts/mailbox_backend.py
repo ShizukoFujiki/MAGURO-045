@@ -20,9 +20,10 @@ import struct
 import threading
 
 from ack_inbound import private_bytes
-from mailbox_delivery import ADDRESS, MAX_RAW, private_file
+from mailbox_delivery import ADDRESS, DELIVERY_HEADER, MAX_RAW, private_file, wire_message
 from mailbox_ingress_owner import legacy_writers, OwnershipRequired
-from mailbox_reconcile import locate, MessageNotFound
+from mailbox_reconcile import (LIST_ROW, MAX_CANDIDATES, MAX_FOLDERS, locate,
+                               MessageNotFound, checked)
 from mailbox_inventory import directory
 
 MAX_RECORDS = 20
@@ -30,6 +31,7 @@ MAX_RESPONSE = MAX_RAW + 65536
 MAX_JOURNAL_BYTES = 2 * MAX_RAW
 MAX_INBOX_UIDS = 1000
 MAX_HEADER_BYTES = 65536
+MAX_HEADER_FETCH = MAX_HEADER_BYTES + 1
 MAX_LIST_RESPONSE = 1024 * 1024
 
 
@@ -92,6 +94,68 @@ def fetch_inbox_raw(client, uid, expected_size):
     if returned != [str(uid).encode('ascii')] or len(raw) != expected_size or len(raw) > MAX_RAW:
         raise ValueError('IMAP message identity or size changed')
     return raw
+
+
+def fetch_full_headers(client, uid):
+    data = checked(*client.uid('FETCH', str(uid),
+                               f'(UID BODY.PEEK[HEADER]<0.{MAX_HEADER_FETCH}>)'))
+    parts = [item for item in data if isinstance(item, tuple) and len(item) == 2]
+    if not parts:
+        return None
+    if len(parts) != 1 or not all(isinstance(part, bytes) for part in parts[0]):
+        raise ValueError('Incomplete IMAP header response')
+    description, header = parts[0]
+    returned = re.findall(rb'\bUID\s+(\d+)\b', description)
+    if (returned != [str(uid).encode('ascii')] or len(header) > MAX_HEADER_BYTES
+            or not header.endswith(b'\r\n\r\n')):
+        raise PilotLimit('IMAP message headers exceed pilot limit or are incomplete')
+    return header
+
+
+def locate_journal_headers(client, delivery_id, original):
+    """Return exact headers after matching the journal marker, without fetching bodies."""
+    expected = wire_message(original, delivery_id).split(b'\r\n\r\n', 1)[0] + b'\r\n\r\n'
+    rows = checked(*client.list())
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_FOLDERS:
+        raise ValueError('Unsupported or oversized folder listing')
+    matches = []
+    candidates = 0
+    for row in rows:
+        match = (LIST_ROW.fullmatch(row) if isinstance(row, bytes)
+                 and b'\r' not in row and b'\n' not in row else None)
+        if match is None:
+            raise ValueError('Unsupported folder listing')
+        flags, folder = match.groups()
+        if b'\\noselect' in flags.lower().split():
+            continue
+        checked(*client.select(folder, readonly=True))
+        _, validity = client.response('UIDVALIDITY')
+        if (not validity or len(validity) != 1 or not isinstance(validity[0], bytes)
+                or not validity[0].isdigit() or not 0 < int(validity[0]) <= 0xffffffff):
+            raise ValueError('Missing or invalid mailbox UIDVALIDITY')
+        result = checked(*client.uid('SEARCH', None, 'HEADER', DELIVERY_HEADER, delivery_id))
+        if len(result) != 1 or not isinstance(result[0], bytes):
+            raise ValueError('Invalid mailbox search response')
+        uids = result[0].split()
+        candidates += len(uids)
+        if candidates > MAX_CANDIDATES:
+            raise ValueError('Too many delivery candidates')
+        for uid in uids:
+            if not uid.isdigit() or not 0 < int(uid) <= 0xffffffff:
+                raise ValueError('Invalid message UID')
+            header = fetch_full_headers(client, int(uid))
+            if header is None:
+                continue
+            parsed = BytesParser(policy=policy.default).parsebytes(header, headersonly=True)
+            values = [str(value).strip() for value in parsed.get_all(DELIVERY_HEADER, [])]
+            if values != [delivery_id] or not header.endswith(expected):
+                raise ValueError('Original message headers could not be confirmed')
+            matches.append(header)
+            if len(matches) > 1:
+                raise ValueError('Multiple copies match; manual review required')
+    if not matches:
+        raise MessageNotFound('No confirmed message headers found')
+    return matches[0]
 
 
 class PilotLimit(ValueError):
@@ -198,11 +262,11 @@ def records(config, address, delivery_id=None, after=None):
         return rows, len(sizes) > count
 
 
-def imap_inbox_read(config, account, raw_id=None, after=None):
+def imap_inbox_read(config, account, raw_id=None, headers_id=None, after=None):
     cursor_uid = None
     requested_validity = None
-    if raw_id is not None:
-        requested_validity, cursor_uid = decode_inbox_id(raw_id)
+    if raw_id is not None or headers_id is not None:
+        requested_validity, cursor_uid = decode_inbox_id(raw_id or headers_id)
     elif after is not None:
         requested_validity, cursor_uid = decode_inbox_id(after)
     client = imap_session(config, account)
@@ -210,6 +274,9 @@ def imap_inbox_read(config, account, raw_id=None, after=None):
         validity = selected_inbox(client)
         if requested_validity is not None and requested_validity != validity:
             return 409, b'Inbox changed; restart the listing\n'
+        if headers_id is not None:
+            header = fetch_full_headers(client, cursor_uid)
+            return (404, b'Not found\n') if header is None else (200, header)
         if raw_id is not None:
             header, size = fetch_inbox_header(client, cursor_uid)
             if header is None:
@@ -264,20 +331,28 @@ def mailbox_read(config, account, path):
     inbox_raw = re.fullmatch(r'/v1/mailbox/inbox/([0-9a-f]{32})/raw', path)
     if inbox_raw:
         return imap_inbox_read(config, account, raw_id=inbox_raw.group(1))
+    inbox_headers = re.fullmatch(r'/v1/mailbox/inbox/([0-9a-f]{32})/headers', path)
+    if inbox_headers:
+        return imap_inbox_read(config, account, headers_id=inbox_headers.group(1))
     raw_id = None
+    headers_id = None
     after = None
     cursor = re.fullmatch(r'/v1/mailbox/messages\?after=([0-9a-f]{32})', path)
     if cursor:
         after = cursor.group(1)
     elif path != '/v1/mailbox/messages':
-        match = re.fullmatch(r'/v1/mailbox/messages/([0-9a-f]{32})/raw', path)
+        match = re.fullmatch(r'/v1/mailbox/messages/([0-9a-f]{32})/(raw|headers)', path)
         if match is None:
             return 404, b'Not found\n'
-        raw_id = match.group(1)
-    rows, more = records(config, account['address'], raw_id, after)
-    if raw_id is not None and (more or len(rows) > 1):
+        if match.group(2) == 'raw':
+            raw_id = match.group(1)
+        else:
+            headers_id = match.group(1)
+    selected_id = raw_id or headers_id
+    rows, more = records(config, account['address'], selected_id, after)
+    if selected_id is not None and (more or len(rows) > 1):
         raise ValueError('Ambiguous journal identity')
-    if raw_id is not None and not rows:
+    if selected_id is not None and not rows:
         return 404, b'Not found\n'
     messages = []
     if not rows:
@@ -289,9 +364,11 @@ def mailbox_read(config, account, path):
                     or hashlib.sha256(raw).hexdigest() != digest):
                 raise ValueError('Invalid journal input')
             try:
+                if headers_id is not None:
+                    return 200, locate_journal_headers(client, delivery_id, raw)
                 evidence = locate(client, delivery_id, raw, include_message=True)
             except MessageNotFound:
-                if raw_id is not None:
+                if selected_id is not None:
                     return 404, b'Not found\n'
                 continue
             message = evidence.pop('raw')
