@@ -86,11 +86,16 @@ def main():
         (base / 'state').mkdir()
         password = secrets.token_urlsafe(32)
         other_password = secrets.token_urlsafe(32)
-        digest = hashlib.sha512(password.encode()).digest()
-        encoded = base64.b64encode(digest).decode()
         users = base / 'users'
-        users.write_text('pilot@hymecymeyseh.fun:{SHA512}'+encoded+f':{os.getuid()}:{os.getgid()}::{base}/mail/pilot::\n'
-                         'other@hymecymeyseh.fun:{SHA512}'+base64.b64encode(hashlib.sha512(other_password.encode()).digest()).decode()+f':{os.getuid()}:{os.getgid()}::{base}/mail/other::\n')
+        pilot_user = 'pilot@hymecymeyseh.fun'
+        other_user = 'other@hymecymeyseh.fun'
+        def password_entry(username, cleartext):
+            digest = base64.b64encode(hashlib.sha512(cleartext.encode()).digest()).decode()
+            home = base / 'mail' / username.split('@', 1)[0]
+            return f'{username}:{{SHA512}}{digest}:{os.getuid()}:{os.getgid()}::{home}::\n'
+        pilot_entry = password_entry(pilot_user, password)
+        other_entry = password_entry(other_user, other_password)
+        users.write_text(pilot_entry + other_entry)
         users.chmod(0o600)
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
                         '-subj','/CN=postoffice.hymecymeyseh.fun',
@@ -287,10 +292,39 @@ service auth {{
         try:
             ready()
             auth_socket = base / 'run/submission-auth'
-            assert authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', password)
-            assert authenticate_submission(auth_socket, 'other@hymecymeyseh.fun', other_password)
-            assert not authenticate_submission(auth_socket, 'pilot@hymecymeyseh.fun', other_password)
+            assert authenticate_submission(auth_socket, pilot_user, password)
+            assert authenticate_submission(auth_socket, other_user, other_password)
+            assert not authenticate_submission(auth_socket, pilot_user, other_password)
             assert not authenticate_submission(auth_socket, 'missing@hymecymeyseh.fun', password)
+
+            # Exercise operator-managed account lifecycle using only this
+            # disposable passwd-file and daemon. A restart ensures Dovecot
+            # sees each credential or account-directory change.
+            reset_password = secrets.token_urlsafe(32)
+            pilot_entry = password_entry(pilot_user, reset_password)
+            users.write_text(pilot_entry + other_entry)
+            stop()
+            restart()
+            auth_socket = base / 'run/submission-auth'
+            assert not authenticate_submission(auth_socket, pilot_user, password)
+            assert authenticate_submission(auth_socket, pilot_user, reset_password)
+
+            users.write_text(pilot_entry)
+            stop()
+            restart()
+            auth_socket = base / 'run/submission-auth'
+            assert not authenticate_submission(auth_socket, other_user, other_password)
+
+            recovered_other_password = secrets.token_urlsafe(32)
+            other_entry = password_entry(other_user, recovered_other_password)
+            users.write_text(pilot_entry + other_entry)
+            stop()
+            restart()
+            auth_socket = base / 'run/submission-auth'
+            assert authenticate_submission(auth_socket, other_user, recovered_other_password)
+            assert not authenticate_submission(auth_socket, other_user, other_password)
+            password = reset_password
+            other_password = recovered_other_password
             message = EmailMessage()
             message['From']='sender@example.com'
             message['To']='pilot@hymecymeyseh.fun'
@@ -388,7 +422,7 @@ service auth {{
                 assert client.select('INBOX')[1] == [b'1']
                 assert client.select('Projects')[1] == [b'1']
                 assert client.search(None, 'UNSEEN')[1] == [b'1'], 'Recovery marked message read'
-            print('PASS: journaled LMTP delivery, duplicate-free retry, moved-folder recovery after simulated final-reply loss, unchanged read state, verified TLS, original MIME with HTML/two attachments, account isolation, and SASL authentication.')
+            print('PASS: disposable account create/reset/disable/re-enable, journaled LMTP delivery, duplicate-free retry, moved-folder recovery after simulated final-reply loss, unchanged read state, verified TLS, original MIME with HTML/two attachments, account isolation, and SASL authentication.')
             exercise_mailbox_api(base, {
                 'host': 'postoffice.hymecymeyseh.fun', 'connect_host': '127.0.0.1',
                 'port': imap_port, 'ca_file': str(base / 'cert.pem')}, base / 'delivery-journal',
