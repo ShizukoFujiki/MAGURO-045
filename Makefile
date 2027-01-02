@@ -9,6 +9,7 @@ test: build/mailbridge
 	python3 tests/account_address.py
 	python3 tests/account_preview.py
 	python3 tests/account_sandbox.py
+	python3 tests/dovecot_account_list.py
 	python3 tests/mailbox_restore_evidence.py
 	python3 tests/canonical_launch.py
 	python3 tests/canonical_poll.py
