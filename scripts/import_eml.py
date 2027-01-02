@@ -63,8 +63,10 @@ ALLOWED_RECIPIENTS = {
 
 # Extra recipients are accepted only when an operator explicitly configures a trusted file.
 _extra_recipients_file = os.environ.get('MAILBRIDGE_EXTRA_RECIPIENTS_FILE')
+ADDITIONAL_RECIPIENTS = set()
 if _extra_recipients_file is not None:
-    ALLOWED_RECIPIENTS.update(load_extra_recipients(_extra_recipients_file))
+    ADDITIONAL_RECIPIENTS = load_extra_recipients(_extra_recipients_file) - ALLOWED_RECIPIENTS
+    ALLOWED_RECIPIENTS.update(ADDITIONAL_RECIPIENTS)
 
 MAILBOX_ALIASES = {
     'robinhood@hymecymeyseh.fun': 'auroraixion@hymecymeyseh.fun',
@@ -196,6 +198,8 @@ def encoded(value):
 
 
 def import_message(path, recipient, url, token, dry_run=False):
+    if isinstance(recipient, str) and recipient.lower() in ADDITIONAL_RECIPIENTS:
+        raise ValueError('Additional recipient cannot use the legacy importer')
     raw = Path(path).read_bytes()
     source_key = hashlib.sha256(raw).hexdigest()
     parsed = parse_eml(raw, recipient)

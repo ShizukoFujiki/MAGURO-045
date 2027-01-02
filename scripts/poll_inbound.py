@@ -19,7 +19,7 @@ from ack_inbound import acknowledge, private_bytes, save_receipt
 from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership, writer
 from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ADDRESS, ALLOWED_RECIPIENTS, LIMIT, ImportRejected, import_message, mailbox_for_recipient, parse_eml
+from import_eml import ADDRESS, ADDITIONAL_RECIPIENTS, ALLOWED_RECIPIENTS, LIMIT, ImportRejected, import_message, mailbox_for_recipient, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -303,6 +303,8 @@ def poll_once(client, spool, senders, not_before, url, token, *, dry_run=False, 
                 if mailbox in canonical_accounts:
                     counts['delegated'] += 1
                     continue
+                if mailbox in ADDITIONAL_RECIPIENTS:
+                    raise ValueError('Additional recipient lacks canonical mailbox ownership')
                 reason = screen(raw, metadata, senders, not_before, return_path_domains, sender_policy)
                 decision = {'version': 1, 'source_key': digest, 'reason': reason,
                             'checked_at': datetime.now(timezone.utc).isoformat()}

@@ -30,6 +30,33 @@ class RecipientPolicyTests(unittest.TestCase):
         code = "import import_eml, fetch_inbound; assert import_eml.mailbox_for_recipient('new@example.test') == 'new@example.test'; assert 'new@example.test' in fetch_inbound.ALLOWED_RECIPIENTS"
         subprocess.run([sys.executable, '-B', '-c', code], env=env, check=True)
 
+    def test_extra_recipient_cannot_use_legacy_import_or_receipt(self):
+        self.write(['new@example.test'])
+        env = dict(os.environ, MAILBRIDGE_EXTRA_RECIPIENTS_FILE=str(self.path),
+                   PYTHONPATH=str(ROOT / 'scripts'))
+        code = """
+import json
+import import_eml, fetch_inbound
+try:
+    import_eml.import_message('/nonexistent', 'new@example.test', 'http://127.0.0.1:1', 'x')
+except ValueError as exc:
+    assert 'legacy importer' in str(exc)
+else:
+    raise AssertionError('legacy import was allowed')
+key = 'pending/00000000-0000-0000-0000-000000000001.eml'
+receipt = {'version': 1, 'state': 'imported', 'key': key, 'source_key': 'a'*64,
+           'message_id': 'b'*32, 'recipient': 'new@example.test'}
+class Client:
+    def get_value(self, key, missing_ok=False): return json.dumps(receipt).encode()
+try:
+    fetch_inbound.read_receipt(Client(), key)
+except ValueError:
+    pass
+else:
+    raise AssertionError('legacy receipt was accepted')
+"""
+        subprocess.run([sys.executable, '-B', '-c', code], env=env, check=True)
+
     def test_invalid_values_fail(self):
         for value in ({'email': 'a@example.test'}, ['A@example.test'], ['a@example.test'] * 2, ['bad'], [3]):
             with self.subTest(value=value):

@@ -14,7 +14,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler
-from import_eml import ADDRESS, ALLOWED_RECIPIENTS
+from import_eml import ADDRESS, ADDITIONAL_RECIPIENTS, ALLOWED_RECIPIENTS
 
 KEY = re.compile(r'pending/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.eml\Z')
 MAX_RAW = 25 * 1024 * 1024
@@ -57,7 +57,8 @@ def decode_receipt(raw, key, *, backend='legacy', accounts=None):
             valid = (backend in ('legacy', 'either') and receipt.get('state') == 'imported'
                      and isinstance(receipt.get('message_id'), str)
                      and re.fullmatch(r'[0-9a-f]{32}', receipt['message_id'])
-                     and receipt.get('recipient') in ALLOWED_RECIPIENTS)
+                     and receipt.get('recipient') in ALLOWED_RECIPIENTS
+                     and receipt.get('recipient') not in ADDITIONAL_RECIPIENTS)
         elif valid and receipt['version'] == 2:
             valid = (backend in ('canonical', 'either')
                      and isinstance(accounts, (set, frozenset)) and 0 < len(accounts) <= 100

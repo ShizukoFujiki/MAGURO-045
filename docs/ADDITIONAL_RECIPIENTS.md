@@ -20,10 +20,10 @@ or define aliases. Treat both the configuration file and its parent directories
 as administrator-controlled. Restart the relevant processes after changing it.
 
 The importer and receipt validator use the same recipient set; the screening
-cache is invalidated when that set changes. Additional recipients still require
-a deliberately configured and verified mailbox route. In particular, do not
-assume a new address reaches an existing Dovecot mailbox: unconfigured routing
-can select the legacy backend.
+cache is invalidated when that set changes. Additional recipients must be explicitly assigned canonical mailbox ownership.
+The legacy poller refuses to import or acknowledge them through the legacy
+backend; the canonical delivery service must be configured separately. A listed
+address by itself does not create or verify a mailbox.
 
 The deployed `/opt/mailbridge-ios-poller` differs from this repository branch.
 Port and review the change against the deployed implementation and its existing
