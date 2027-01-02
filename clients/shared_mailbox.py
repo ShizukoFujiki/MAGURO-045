@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 ID = re.compile(r'[0-9a-f]{32}\Z')
 TOKEN = re.compile(r'[A-Za-z0-9_-]{32,256}\Z')
 MAX_RAW = 25 * 1024 * 1024 + 65536
+MAX_HEADER = 65536
 MAX_LIST = 1024 * 1024
 MAX_PAGES = 100
 
@@ -65,14 +66,15 @@ class Client:
         self.url, self.token = url, token
         self.http = build_opener(ProxyHandler({}), NoRedirect())
 
-    def get(self, path, raw=False):
+    def get(self, path, raw=False, headers=False):
         request = Request(self.url + path, headers={'Authorization': 'Bearer ' + self.token})
         try:
             with self.http.open(request, timeout=20) as response:
-                expected = 'message/rfc822' if raw else 'application/json'
+                expected = ('message/rfc822' if raw else
+                            'text/rfc822-headers' if headers else 'application/json')
                 if response.headers.get_content_type() != expected:
                     raise ValueError('Unexpected mailbox response format')
-                limit = MAX_RAW if raw else MAX_LIST
+                limit = MAX_RAW if raw else MAX_HEADER if headers else MAX_LIST
                 body = response.read(limit + 1)
         except HTTPError as exc:
             code = exc.code
@@ -82,7 +84,7 @@ class Client:
             raise RuntimeError('Cannot reach the private mailbox API') from None
         if len(body) > limit:
             raise ValueError('Mailbox response exceeds client size limit')
-        return body if raw else json.loads(body)
+        return body if raw or headers else json.loads(body)
 
     def inbox(self, *, imap=False):
         root = '/v1/mailbox/inbox' if imap else '/v1/mailbox/messages'
@@ -127,6 +129,15 @@ class Client:
         root = '/v1/mailbox/inbox/' if imap else '/v1/mailbox/messages/'
         return self.get(root + delivery_id + '/raw', raw=True)
 
+    def headers(self, delivery_id, *, imap=False):
+        if not ID.fullmatch(delivery_id):
+            raise ValueError('Use the full lowercase 32-hex message ID')
+        root = '/v1/mailbox/inbox/' if imap else '/v1/mailbox/messages/'
+        header = self.get(root + delivery_id + '/headers', headers=True)
+        if not header.endswith(b'\r\n\r\n'):
+            raise ValueError('Mailbox returned incomplete original headers')
+        return header
+
 
 def display(raw):
     message = BytesParser(policy=policy.default).parsebytes(raw)
@@ -150,6 +161,15 @@ def display(raw):
         print('Attachments (retained in original MIME):')
         for part in attachments:
             print('  ' + safe((part.get_filename() or 'unnamed attachment')[:1024]))
+
+
+def display_headers(raw):
+    if not isinstance(raw, bytes) or len(raw) > MAX_HEADER or not raw.endswith(b'\r\n\r\n'):
+        raise ValueError('Mailbox returned incomplete or oversized original headers')
+    # Preserve field order, duplicates, and folding while preventing raw
+    # terminal control bytes from being interpreted as terminal commands.
+    text = raw.decode('latin-1').replace('\r\n', '\n').replace('\r', '\n')
+    print(safe(text), end='')
 
 
 def save_original(path, raw):
@@ -193,6 +213,9 @@ def main():
     read = commands.add_parser('read')
     read.add_argument('id')
     read.add_argument('--imap', action='store_true', help='read a message from the Dovecot INBOX')
+    headers = commands.add_parser('headers')
+    headers.add_argument('id')
+    headers.add_argument('--imap', action='store_true', help='show headers for a message in the Dovecot INBOX')
     download = commands.add_parser('download')
     download.add_argument('id')
     download.add_argument('--output', type=Path, required=True)
@@ -209,6 +232,8 @@ def main():
             print(str(len(messages)) + ' messages visible in this listing.')
         elif args.command == 'read':
             display(client.raw(args.id, imap=args.imap))
+        elif args.command == 'headers':
+            display_headers(client.headers(args.id, imap=args.imap))
         else:
             save_original(args.output, client.raw(args.id, imap=args.imap))
             print('Original MIME saved in the requested private file.')

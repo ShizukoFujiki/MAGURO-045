@@ -113,6 +113,25 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(out.read_bytes(), raw)
         with self.assertRaises(ValueError): self.client.raw('../metadata')
 
+    def test_full_header_view_preserves_repeats_folding_and_uses_header_endpoint(self):
+        raw = (b'Received: first-hop\r\nReceived: second-hop\r\n'
+               b'X-Trace: first\r\n\tfolded continuation\r\n\r\n')
+        path = '/v1/mailbox/messages/' + MID + '/headers'
+        self.routes[path] = (200, 'text/rfc822-headers', raw, {})
+        self.assertEqual(self.client.headers(MID), raw)
+        self.assertEqual(self.requests[-1][0], path)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            mailbox.display_headers(raw)
+        shown = output.getvalue()
+        self.assertLess(shown.index('Received: first-hop'), shown.index('Received: second-hop'))
+        self.assertIn('X-Trace: first\n\tfolded continuation\n', shown)
+        self.assertNotIn('Original body', shown)
+
+        malicious = raw[:-4] + b'X-Terminal: \x1b[31munsafe\r\n\r\n'
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            mailbox.display_headers(malicious)
+        self.assertNotIn('\x1b', output.getvalue())
+
     def test_html_is_inert_and_terminal_controls_are_removed(self):
         msg = EmailMessage(policy=policy.SMTP)
         msg['From'] = 'sender@example.test'

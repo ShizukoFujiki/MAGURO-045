@@ -6,6 +6,7 @@ import imaplib
 import json
 import os
 from pathlib import Path
+import re
 import smtplib
 import socket
 import socketserver
@@ -24,12 +25,17 @@ from mailbox_delivery import deliver
 
 ACCOUNTS = ['pilot@hymecymeyseh.fun', 'other@hymecymeyseh.fun']
 TOKENS = ['a'*40, 'b'*40]
-RAW = b'From: sender@example.com\r\nSubject: private pilot\r\n\r\nOriginal body.\r\n'
+RAW = (b'From: sender@example.com\r\n'
+       b'Received: hop-one.example.net\r\n'
+       b'Received: hop-two.example.net\r\n'
+       b'X-Trace: first\r\n\tfolded continuation\r\n'
+       b'Subject: private pilot\r\n\r\nOriginal body.\r\n')
 
 
 class IMAP:
-    def __init__(self, folders):
+    def __init__(self, folders, fetches):
         self.folders = folders
+        self.fetches = fetches
     def list(self):
         return 'OK', [b'() "/" ' + folder for folder in self.folders]
     def select(self, folder, readonly=False):
@@ -43,8 +49,16 @@ class IMAP:
         if command == 'SEARCH':
             marker = b'X-Mailbridge-Delivery-ID: ' + args[-1].encode()
             return 'OK', [b' '.join(uid for uid, wire in messages.items() if marker in wire)]
-        assert command == 'FETCH' and 'BODY.PEEK[]<' in args[1]
-        uid = args[0]
+        assert command == 'FETCH'
+        uid = args[0] if isinstance(args[0], bytes) else str(args[0]).encode()
+        self.fetches.append(args[1])
+        if 'BODY.PEEK[HEADER]' in args[1]:
+            header = messages[uid].split(b'\r\n\r\n', 1)[0] + b'\r\n\r\n'
+            partial = re.search(r'<0\.(\d+)>', args[1])
+            if partial:
+                header = header[:int(partial.group(1))]
+            return 'OK', [(b'1 (UID ' + uid + b' BODY[HEADER] {' + str(len(header)).encode() + b'}', header), b')']
+        assert 'BODY.PEEK[]<' in args[1]
         return 'OK', [(b'1 (UID ' + uid + b' BODY[]<0> {100}', messages[uid]), b')']
     def logout(self):
         pass
@@ -55,6 +69,7 @@ class APITests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='mb-api-')
         self.base = Path(self.temp.name)
         self.mail = {address: OrderedDict({b'INBOX': {}}) for address in ACCOUNTS}
+        self.fetches = []
         for address in ACCOUNTS:
             case = self
             class LMTP:
@@ -72,7 +87,7 @@ class APITests(unittest.TestCase):
              'token_sha256': hashlib.sha256(token.encode()).hexdigest()}
             for address, token in zip(ACCOUNTS, TOKENS)]}
         self.imap = patch.object(backend, 'imap_session',
-                                side_effect=lambda cfg, account: IMAP(self.mail[account['address']]))
+                                side_effect=lambda cfg, account: IMAP(self.mail[account['address']], self.fetches))
         self.imap.start()
         self.sock = self.base / 'adapter.sock'
         self.server = socketserver.UnixStreamServer(str(self.sock), backend.Handler)
@@ -201,6 +216,30 @@ class APITests(unittest.TestCase):
         code, raw = self.request('/v1/mailbox/messages/' + own_id + '/raw')
         self.assertEqual(code, 200)
         self.assertTrue(raw.endswith(RAW))
+
+    def test_full_headers_preserve_repeated_and_folded_fields_without_fetching_body(self):
+        item = self.listing()['messages'][0]
+        self.fetches.clear()
+        path = '/v1/mailbox/messages/' + item['id'] + '/headers'
+        code, header = self.request(path)
+        self.assertEqual(code, 200)
+        self.assertTrue(header.endswith(b'\r\n\r\n'))
+        self.assertIn(b'Received: hop-one.example.net\r\n', header)
+        self.assertIn(b'Received: hop-two.example.net\r\n', header)
+        self.assertIn(b'X-Trace: first\r\n\tfolded continuation\r\n', header)
+        self.assertNotIn(b'Original body.', header)
+        self.assertEqual(self.fetches, ['(UID BODY.PEEK[HEADER]<0.65537>)'])
+        self.assertEqual(self.request(path, token=TOKENS[1])[0], 404)
+
+    def test_oversized_header_is_bounded_and_refused(self):
+        item = self.listing()['messages'][0]
+        self.fetches.clear()
+        mail = self.mail[ACCOUNTS[0]][b'INBOX']
+        mail[b'1'] = b'X-Large: ' + b'a' * backend.MAX_HEADER_BYTES + b'\r\n' + mail[b'1']
+        code, body = self.request('/v1/mailbox/messages/' + item['id'] + '/headers')
+        self.assertEqual(code, 413)
+        self.assertNotIn(b'Original body.', body)
+        self.assertEqual(self.fetches, ['(UID BODY.PEEK[HEADER]<0.65537>)'])
 
     def test_move_and_delete_are_reflected_without_another_store(self):
         item = self.listing()['messages'][0]

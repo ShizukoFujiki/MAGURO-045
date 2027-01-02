@@ -17,6 +17,8 @@ python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 inbox
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 inbox --imap
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 read DELIVERY_ID
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 read IMAP_ID --imap
+python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 headers DELIVERY_ID
+python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 headers IMAP_ID --imap
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 \
   download DELIVERY_ID --output /private/mail/original.eml
 python3 clients/shared_mailbox.py --url http://127.0.0.1:18878 \
@@ -54,6 +56,12 @@ converted to text; scripts, styles, remote images and links are not executed or
 opened. Terminal control/format characters are replaced. Body output is shortened
 after 65,536 characters with a notice; header/name previews are also bounded.
 This is a convenience display, not a full HTML mail renderer or a malware scan.
+
+`headers` prints the full original RFC 5322 headers only. It preserves header
+order, repeated fields and folded lines while replacing terminal control bytes;
+the message body and attachments are not fetched. Use `--imap` for an ordinary
+Dovecot INBOX ID. Header reads use IMAP `BODY.PEEK[HEADER]` and do not mark mail
+read. The server refuses unverified, ambiguous or stale message identities.
 
 `download` preserves every returned MIME byte, including original attachments
 and delivery trace headers. The destination directory must be private and owned
