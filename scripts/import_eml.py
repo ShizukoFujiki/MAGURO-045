@@ -13,6 +13,7 @@ from email.parser import BytesParser
 import json
 import os
 from pathlib import Path
+from recipient_policy import load_extra_recipients
 import re
 import sys
 import urllib.error
@@ -59,6 +60,11 @@ ALLOWED_RECIPIENTS = {
     'auroraixion@hymecymeyseh.fun',
     'robinhood@hymecymeyseh.fun',
 }
+
+# Extra recipients are accepted only when an operator explicitly configures a trusted file.
+_extra_recipients_file = os.environ.get('MAILBRIDGE_EXTRA_RECIPIENTS_FILE')
+if _extra_recipients_file is not None:
+    ALLOWED_RECIPIENTS.update(load_extra_recipients(_extra_recipients_file))
 
 MAILBOX_ALIASES = {
     'robinhood@hymecymeyseh.fun': 'auroraixion@hymecymeyseh.fun',

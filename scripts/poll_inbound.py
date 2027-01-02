@@ -19,7 +19,7 @@ from ack_inbound import acknowledge, private_bytes, save_receipt
 from mailbox_ingress_owner import legacy_writer, locked, read as read_ownership, writer
 from mailbox_inventory import directory
 from fetch_inbound import CloudflareKV, DEFAULT_SPOOL, KEY, MAX_RAW, fetch_pending, prepare_spool, read_receipt
-from import_eml import ADDRESS, LIMIT, ImportRejected, import_message, mailbox_for_recipient, parse_eml
+from import_eml import ADDRESS, ALLOWED_RECIPIENTS, LIMIT, ImportRejected, import_message, mailbox_for_recipient, parse_eml
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_SECONDS = 3600
@@ -28,10 +28,10 @@ CACHE_SECONDS = 3600
 def cache_policy(senders, not_before, return_path_domains, sender_policy):
     """Invalidate decisions when either screening inputs or implementation change."""
     policy = json.dumps([sorted(senders), not_before.isoformat(),
-                         return_path_domains or {}, sender_policy], sort_keys=True).encode()
+                         return_path_domains or {}, sender_policy, sorted(ALLOWED_RECIPIENTS)], sort_keys=True).encode()
     code = b''.join((ROOT / 'scripts' / name).read_bytes() for name in (
         'poll_inbound.py', 'fetch_inbound.py', 'import_eml.py', 'ack_inbound.py',
-        'mailbox_ingress_owner.py'))
+        'mailbox_ingress_owner.py', 'recipient_policy.py'))
     return hashlib.sha256(policy + code).hexdigest()
 
 
